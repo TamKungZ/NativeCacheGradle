@@ -91,4 +91,75 @@ impl Store {
         let seq = self.tmp_seq.fetch_add(1, Ordering::Relaxed);
         self.root.join("tmp").join(format!("{}-{}", std::process::id(), seq))
     }
+
+    fn write_index(&self, url: &str, hash: &str) -> Result<(), String> {
+        let tmp = self.tmp_path();
+        fs::write(&tmp, hash).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, self.index_path(url)).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })
+    }
+
+    fn download(&self, url: &str, expected: Option<&str>) -> Result<PathBuf, Failure> {
+        let response = self.agent.get(url).call().map_err(|e| match e {
+            ureq::Error::Status(code, _) if code < 500 && code != 408 && code != 429 => {
+                Failure::Permanent(format!("{url}: HTTP {code}"))
+            }
+            other => Failure::Transient(other.to_string()),
+        })?;
+
+        let tmp = self.tmp_path();
+        let (hash, size) = match Self::stream_to(&tmp, response.into_reader()) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(Failure::Transient(e.to_string()));
+            }
+        };
+
+        if let Some(exp) = expected {
+            if exp != hash {
+                let _ = fs::remove_file(&tmp);
+                return Err(Failure::Permanent(format!(
+                    "{url}: sha256 mismatch, expected {exp}, got {hash}"
+                )));
+            }
+        }
+
+        let object = self.object_path(&hash);
+        if let Some(parent) = object.parent() {
+            fs::create_dir_all(parent).map_err(|e| Failure::Transient(e.to_string()))?;
+        }
+        if object.is_file() {
+            let _ = fs::remove_file(&tmp);
+        } else if let Err(e) = fs::rename(&tmp, &object) {
+            let _ = fs::remove_file(&tmp);
+            if !object.is_file() {
+                return Err(Failure::Transient(e.to_string()));
+            }
+        }
+
+        self.bytes.fetch_add(size, Ordering::Relaxed);
+        self.write_index(url, &hash).map_err(Failure::Transient)?;
+        Ok(object)
+    }
+
+    fn stream_to(path: &Path, mut reader: impl Read) -> std::io::Result<(String, u64)> {
+        let mut file = File::create(path)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        let mut size = 0u64;
+        loop {
+            let n = reader.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buffer[..n]);
+            file.write_all(&buffer[..n])?;
+            size += n as u64;
+        }
+        file.flush()?;
+        Ok((hex(&hasher.finalize()), size))
+    }
 }
