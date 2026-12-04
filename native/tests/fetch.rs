@@ -57,3 +57,27 @@ fn temp_root(name: &str) -> PathBuf {
 fn sha_of(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect()
 }
+
+#[test]
+fn second_fetch_is_served_from_cache() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("hit"), 4).unwrap();
+    let url = format!("{base}/a.jar");
+    let first = store.fetch(&url, None).unwrap();
+    let second = store.fetch(&url, None).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "body of /a.jar");
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let stats = store.stats();
+    assert_eq!((stats.hits, stats.misses), (1, 1));
+}
+
+#[test]
+fn known_hash_skips_download_for_a_new_url() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("dedup"), 4).unwrap();
+    store.fetch(&format!("{base}/a.jar"), None).unwrap();
+    let sha = sha_of("body of /a.jar");
+    store.fetch(&format!("{base}/mirror/a.jar"), Some(&sha)).unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
