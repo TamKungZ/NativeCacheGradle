@@ -111,3 +111,25 @@ fn client_errors_are_not_retried() {
     assert!(error.contains("404"));
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn fetch_many_keeps_order_and_reports_each_failure() {
+    let (base, _) = serve();
+    let store = Store::open(&temp_root("many"), 3).unwrap();
+    let mut requests: Vec<Request> = (0..10)
+        .map(|i| Request { url: format!("{base}/f{i}.jar"), sha256: None })
+        .collect();
+    requests.insert(4, Request { url: format!("{base}/missing"), sha256: None });
+    let results = store.fetch_many(&requests);
+    assert_eq!(results.len(), 11);
+    for (i, result) in results.iter().enumerate() {
+        match i {
+            4 => assert!(result.is_err()),
+            _ => {
+                let n = if i < 4 { i } else { i - 1 };
+                let text = std::fs::read_to_string(result.as_ref().unwrap()).unwrap();
+                assert_eq!(text, format!("body of /f{n}.jar"));
+            }
+        }
+    }
+}
