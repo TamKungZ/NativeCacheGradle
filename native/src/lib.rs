@@ -75,6 +75,17 @@ pub unsafe extern "C" fn nc_fetch_many(handle: *const Store, requests: *const c_
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nc_stats(handle: *const Store) -> *mut c_char {
+    match handle.as_ref() {
+        Some(store) => {
+            let s = store.stats();
+            into_c_string(format!("{}\t{}\t{}", s.hits, s.misses, s.bytes))
+        }
+        None => null_mut(),
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nc_free_string(value: *mut c_char) {
     if !value.is_null() {
         drop(CString::from_raw(value));
