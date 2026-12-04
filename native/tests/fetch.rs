@@ -81,3 +81,33 @@ fn known_hash_skips_download_for_a_new_url() {
     store.fetch(&format!("{base}/mirror/a.jar"), Some(&sha)).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn hash_mismatch_is_rejected_and_not_cached() {
+    let (base, _) = serve();
+    let store = Store::open(&temp_root("mismatch"), 4).unwrap();
+    let url = format!("{base}/a.jar");
+    let wrong = sha_of("something else");
+    let error = store.fetch(&url, Some(&wrong)).unwrap_err();
+    assert!(error.contains("mismatch"));
+    assert!(store.fetch(&url, None).is_ok());
+    assert_eq!(store.stats().misses, 1);
+}
+
+#[test]
+fn malformed_hash_is_rejected() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("badhash"), 4).unwrap();
+    let error = store.fetch(&format!("{base}/a.jar"), Some("../../etc/passwd")).unwrap_err();
+    assert!(error.contains("invalid sha256"));
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn client_errors_are_not_retried() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("404"), 4).unwrap();
+    let error = store.fetch(&format!("{base}/missing"), None).unwrap_err();
+    assert!(error.contains("404"));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
