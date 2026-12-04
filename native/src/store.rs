@@ -2,7 +2,8 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -206,5 +207,28 @@ impl Store {
         }
         file.flush()?;
         Ok((hex(&hasher.finalize()), size))
+    }
+
+    pub fn fetch_many(&self, requests: &[Request]) -> Vec<Result<PathBuf, String>> {
+        let next = AtomicUsize::new(0);
+        let results: Mutex<Vec<Option<Result<PathBuf, String>>>> =
+            Mutex::new((0..requests.len()).map(|_| None).collect());
+        let workers = self.concurrency.min(requests.len());
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(request) = requests.get(i) else { break };
+                    let outcome = self.fetch(&request.url, request.sha256.as_deref());
+                    results.lock().unwrap()[i] = Some(outcome);
+                });
+            }
+        });
+        results
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.unwrap_or_else(|| Err("not processed".to_string())))
+            .collect()
     }
 }
