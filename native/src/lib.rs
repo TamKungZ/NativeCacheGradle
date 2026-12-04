@@ -45,6 +45,36 @@ pub unsafe extern "C" fn nc_close(handle: *mut Store) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nc_fetch_many(handle: *const Store, requests: *const c_char) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(store), Some(text)) = (handle.as_ref(), read_str(requests)) else {
+            return null_mut();
+        };
+        let parsed: Vec<Request> = text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                let (url, sha) = line.split_once('\t').unwrap_or((line, ""));
+                Request {
+                    url: url.to_string(),
+                    sha256: (!sha.is_empty()).then(|| sha.to_string()),
+                }
+            })
+            .collect();
+        let lines: Vec<String> = store
+            .fetch_many(&parsed)
+            .into_iter()
+            .map(|outcome| match outcome {
+                Ok(path) => format!("ok\t{}", path.display()),
+                Err(message) => format!("err\t{}", single_line(&message)),
+            })
+            .collect();
+        into_c_string(lines.join("\n"))
+    }))
+    .unwrap_or(null_mut())
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nc_free_string(value: *mut c_char) {
     if !value.is_null() {
         drop(CString::from_raw(value));
