@@ -92,6 +92,13 @@ impl Store {
         self.root.join("tmp").join(format!("{}-{}", std::process::id(), seq))
     }
 
+    fn indexed_object(&self, url: &str) -> Option<PathBuf> {
+        let recorded = fs::read_to_string(self.index_path(url)).ok()?;
+        let hash = normalize_sha(&recorded).ok()?;
+        let object = self.object_path(&hash);
+        object.is_file().then_some(object)
+    }
+
     fn write_index(&self, url: &str, hash: &str) -> Result<(), String> {
         let tmp = self.tmp_path();
         fs::write(&tmp, hash).map_err(|e| e.to_string())?;
@@ -99,6 +106,44 @@ impl Store {
             let _ = fs::remove_file(&tmp);
             e.to_string()
         })
+    }
+
+    pub fn fetch(&self, url: &str, expected: Option<&str>) -> Result<PathBuf, String> {
+        let expected = expected.map(normalize_sha).transpose()?;
+        match &expected {
+            Some(hash) => {
+                let object = self.object_path(hash);
+                if object.is_file() {
+                    self.write_index(url, hash)?;
+                    self.hits.fetch_add(1, Ordering::Relaxed);
+                    return Ok(object);
+                }
+            }
+            None => {
+                if let Some(object) = self.indexed_object(url) {
+                    self.hits.fetch_add(1, Ordering::Relaxed);
+                    return Ok(object);
+                }
+            }
+        }
+
+        let mut last = String::new();
+        for attempt in 1..=ATTEMPTS {
+            match self.download(url, expected.as_deref()) {
+                Ok(path) => {
+                    self.misses.fetch_add(1, Ordering::Relaxed);
+                    return Ok(path);
+                }
+                Err(Failure::Permanent(message)) => return Err(message),
+                Err(Failure::Transient(message)) => {
+                    last = message;
+                    if attempt < ATTEMPTS {
+                        thread::sleep(Duration::from_millis(250 * u64::from(attempt)));
+                    }
+                }
+            }
+        }
+        Err(format!("{url}: {last}"))
     }
 
     fn download(&self, url: &str, expected: Option<&str>) -> Result<PathBuf, Failure> {
