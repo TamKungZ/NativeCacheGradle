@@ -85,6 +85,33 @@ class NativeFetchFunctionalTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void dependencyResolutionIsServedFromNativeCacheOnAFreshGradleHome(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort());
+
+            BuildResult first = runner(installation, "home-a").withArguments("printClasspath", "--stacktrace").build();
+            assertTrue(first.getOutput().contains("lib-1.0.jar"), first.getOutput());
+            int[] firstStats = stats(first);
+            assertEquals(0, firstStats[0], first.getOutput());
+            assertTrue(firstStats[1] >= 1, first.getOutput());
+            assertEquals(1, served.get("/repo/demo/lib/1.0/lib-1.0.jar").get());
+
+            BuildResult second = runner(installation, "home-b").withArguments("printClasspath", "--stacktrace").build();
+            assertTrue(second.getOutput().contains("lib-1.0.jar"), second.getOutput());
+            int[] secondStats = stats(second);
+            assertTrue(secondStats[0] >= 1, second.getOutput());
+            assertEquals(0, secondStats[1], second.getOutput());
+            assertEquals(1, served.get("/repo/demo/lib/1.0/lib-1.0.jar").get());
+            assertEquals(1, served.get("/repo/demo/lib/1.0/lib-1.0.pom").get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static int[] stats(BuildResult result) {
         Matcher matcher = STATS.matcher(result.getOutput());
         assertTrue(matcher.find(), result.getOutput());
@@ -112,7 +139,59 @@ class NativeFetchFunctionalTest {
                 + "}\n");
     }
 
+    private void writeResolveBuild(int port) throws IOException {
+        write("settings.gradle", "rootProject.name = 'sample'\n");
+        write("build.gradle", "plugins {\n"
+                + "    id 'java'\n"
+                + "    id 'dev.tamkungz.nativecache'\n"
+                + "}\n"
+                + "nativeCache {\n"
+                + "    cacheDir = file('native-cache')\n"
+                + "}\n"
+                + "repositories {\n"
+                + "    maven {\n"
+                + "        url = 'http://127.0.0.1:" + port + "/repo'\n"
+                + "        allowInsecureProtocol = true\n"
+                + "    }\n"
+                + "}\n"
+                + "dependencies {\n"
+                + "    implementation 'demo:lib:1.0'\n"
+                + "}\n"
+                + "tasks.register('printClasspath') {\n"
+                + "    doLast {\n"
+                + "        configurations.compileClasspath.files.each { println it.name }\n"
+                + "    }\n"
+                + "}\n");
+    }
+
     private void write(String file, String content) throws IOException {
         Files.write(projectDir.resolve(file), content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static HttpServer start(Map<String, AtomicInteger> served) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            served.computeIfAbsent(path, key -> new AtomicInteger()).incrementAndGet();
+            byte[] body;
+            if (path.equals("/a.jar") || path.equals("/repo/demo/lib/1.0/lib-1.0.jar")) {
+                body = BODY.getBytes(StandardCharsets.UTF_8);
+            } else if (path.equals("/repo/demo/lib/1.0/lib-1.0.pom")) {
+                body = ("<project xmlns=\"http://maven.apache.org/POM/4.0.0\">"
+                        + "<modelVersion>4.0.0</modelVersion>"
+                        + "<groupId>demo</groupId><artifactId>lib</artifactId><version>1.0</version>"
+                        + "</project>").getBytes(StandardCharsets.UTF_8);
+            } else {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        return server;
     }
 }
