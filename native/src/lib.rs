@@ -65,8 +65,17 @@ pub unsafe extern "C" fn nc_fetch_many(handle: *const Store, requests: *const c_
             .fetch_many(&parsed)
             .into_iter()
             .map(|outcome| match outcome {
-                Ok(path) => format!("ok\t{}", path.display()),
-                Err(message) => format!("err\t{}", single_line(&message)),
+                Ok(f) => format!(
+                    "ok\t{}\t{}\t{}\t{}\t{}\t{}",
+                    single_line(&f.path.display().to_string()),
+                    f.size,
+                    u8::from(f.from_cache),
+                    single_line(&f.meta.etag),
+                    single_line(&f.meta.last_modified),
+                    single_line(&f.meta.content_type)
+                ),
+                Err(e) if e.missing => format!("miss\t{}", single_line(&e.message)),
+                Err(e) => format!("err\t{}", single_line(&e.message)),
             })
             .collect();
         into_c_string(lines.join("\n"))

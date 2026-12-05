@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 const ATTEMPTS: u32 = 3;
+const USER_AGENT: &str = "native-cache/0.1";
 
 pub struct Request {
     pub url: String,
@@ -193,11 +194,12 @@ impl Store {
         let mut last = String::new();
         for attempt in 1..=ATTEMPTS {
             match self.download(url, expected.as_deref()) {
-                Ok(path) => {
+                Ok(fetched) => {
                     self.misses.fetch_add(1, Ordering::Relaxed);
-                    return Ok(path);
+                    return Ok(fetched);
                 }
-                Err(Failure::Permanent(message)) => return Err(message),
+                Err(Failure::Missing(message)) => return Err(FetchError { missing: true, message }),
+                Err(Failure::Permanent(message)) => return Err(FetchError::failure(message)),
                 Err(Failure::Transient(message)) => {
                     last = message;
                     if attempt < ATTEMPTS {
@@ -206,16 +208,27 @@ impl Store {
                 }
             }
         }
-        Err(format!("{url}: {last}"))
+        Err(FetchError::failure(format!("{url}: {last}")))
     }
 
-    fn download(&self, url: &str, expected: Option<&str>) -> Result<PathBuf, Failure> {
-        let response = self.agent.get(url).call().map_err(|e| match e {
+    fn connect(&self, url: &str) -> Result<ureq::Response, Failure> {
+        self.agent.get(url).call().map_err(|e| match e {
+            ureq::Error::Status(404, _) => Failure::Missing(format!("{url}: HTTP 404")),
             ureq::Error::Status(code, _) if code < 500 && code != 408 && code != 429 => {
                 Failure::Permanent(format!("{url}: HTTP {code}"))
             }
             other => Failure::Transient(other.to_string()),
-        })?;
+        })
+    }
+
+    fn download(&self, url: &str, expected: Option<&str>) -> Result<Fetched, Failure> {
+        let response = self.connect(url)?;
+
+        let meta = Meta {
+            etag: one_line(response.header("etag").unwrap_or("")),
+            last_modified: one_line(response.header("last-modified").unwrap_or("")),
+            content_type: one_line(response.header("content-type").unwrap_or("")),
+        };
 
         let tmp = self.tmp_path();
         let (hash, size) = match Self::stream_to(&tmp, response.into_reader()) {
@@ -249,8 +262,8 @@ impl Store {
         }
 
         self.bytes.fetch_add(size, Ordering::Relaxed);
-        self.write_index(url, &hash).map_err(Failure::Transient)?;
-        Ok(object)
+        self.write_index(url, &hash, &meta).map_err(Failure::Transient)?;
+        Ok(Fetched { path: object, size, from_cache: false, meta })
     }
 
     fn stream_to(path: &Path, mut reader: impl Read) -> std::io::Result<(String, u64)> {
@@ -271,9 +284,9 @@ impl Store {
         Ok((hex(&hasher.finalize()), size))
     }
 
-    pub fn fetch_many(&self, requests: &[Request]) -> Vec<Result<PathBuf, String>> {
+    pub fn fetch_many(&self, requests: &[Request]) -> Vec<Result<Fetched, FetchError>> {
         let next = AtomicUsize::new(0);
-        let results: Mutex<Vec<Option<Result<PathBuf, String>>>> =
+        let results: Mutex<Vec<Option<Result<Fetched, FetchError>>>> =
             Mutex::new((0..requests.len()).map(|_| None).collect());
         let workers = self.concurrency.min(requests.len());
         thread::scope(|scope| {
@@ -290,7 +303,7 @@ impl Store {
             .into_inner()
             .unwrap()
             .into_iter()
-            .map(|r| r.unwrap_or_else(|| Err("not processed".to_string())))
+            .map(|r| r.unwrap_or_else(|| Err(FetchError::failure("not processed"))))
             .collect()
     }
 }
