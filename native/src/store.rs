@@ -9,6 +9,7 @@ use std::time::Duration;
 
 const ATTEMPTS: u32 = 3;
 const USER_AGENT: &str = "native-cache/0.1";
+const MAX_REDIRECTS: u32 = 5;
 
 pub struct Request {
     pub url: String,
@@ -92,6 +93,7 @@ impl Store {
         }
         let agent = ureq::AgentBuilder::new()
             .user_agent(USER_AGENT)
+            .redirects(0)
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(60))
             .build();
@@ -212,13 +214,47 @@ impl Store {
     }
 
     fn connect(&self, url: &str) -> Result<ureq::Response, Failure> {
-        self.agent.get(url).call().map_err(|e| match e {
-            ureq::Error::Status(404, _) => Failure::Missing(format!("{url}: HTTP 404")),
-            ureq::Error::Status(code, _) if code < 500 && code != 408 && code != 429 => {
-                Failure::Permanent(format!("{url}: HTTP {code}"))
+        let mut current = url.to_string();
+        for _ in 0..=MAX_REDIRECTS {
+            let response = self.agent.get(&current).call().map_err(|e| match e {
+                ureq::Error::Status(404, _) => Failure::Missing(format!("{url}: HTTP 404")),
+                ureq::Error::Status(code, _) if code < 500 && code != 408 && code != 429 => {
+                    Failure::Permanent(format!("{url}: HTTP {code}"))
+                }
+                other => Failure::Transient(other.to_string()),
+            })?;
+            let status = response.status();
+            if !(300..400).contains(&status) {
+                return Ok(response);
             }
-            other => Failure::Transient(other.to_string()),
-        })
+            if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+                return Err(Failure::Permanent(format!("{url}: unexpected HTTP {status}")));
+            }
+            let location = response
+                .header("location")
+                .ok_or_else(|| Failure::Permanent(format!("{url}: redirect without location")))?;
+            current = Self::redirect_target(&current, location).map_err(Failure::Permanent)?;
+        }
+        Err(Failure::Permanent(format!("{url}: too many redirects")))
+    }
+
+    fn redirect_target(current: &str, location: &str) -> Result<String, String> {
+        let target = if location.starts_with("http://") || location.starts_with("https://") {
+            location.to_string()
+        } else if location.starts_with('/') {
+            let after_scheme = current.find("://").map(|i| i + 3).unwrap_or(0);
+            let origin_end = current[after_scheme..]
+                .find('/')
+                .map(|i| i + after_scheme)
+                .unwrap_or(current.len());
+            format!("{}{}", &current[..origin_end], location)
+        } else {
+            return Err(format!("{current}: unsupported redirect to {location}"));
+        };
+        if current.starts_with("https://") && target.starts_with("http://") {
+            return Err(format!("{current}: redirect from https to http refused"));
+        }
+        Ok(target)
     }
 
     fn download(&self, url: &str, expected: Option<&str>) -> Result<Fetched, Failure> {
