@@ -14,6 +14,33 @@ pub struct Request {
     pub sha256: Option<String>,
 }
 
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Meta {
+    pub etag: String,
+    pub last_modified: String,
+    pub content_type: String,
+}
+
+#[derive(Debug)]
+pub struct Fetched {
+    pub path: PathBuf,
+    pub size: u64,
+    pub from_cache: bool,
+    pub meta: Meta,
+}
+
+#[derive(Debug)]
+pub struct FetchError {
+    pub missing: bool,
+    pub message: String,
+}
+
+impl FetchError {
+    fn failure(message: impl Into<String>) -> FetchError {
+        FetchError { missing: false, message: message.into() }
+    }
+}
+
 pub struct Stats {
     pub hits: u64,
     pub misses: u64,
@@ -21,6 +48,7 @@ pub struct Stats {
 }
 
 enum Failure {
+    Missing(String),
     Permanent(String),
     Transient(String),
 }
@@ -52,12 +80,17 @@ fn normalize_sha(value: &str) -> Result<String, String> {
     }
 }
 
+fn one_line(value: &str) -> String {
+    value.replace(['\n', '\r'], " ").trim().to_string()
+}
+
 impl Store {
     pub fn open(root: &Path, concurrency: usize) -> std::io::Result<Store> {
         for dir in ["objects", "index", "tmp"] {
             fs::create_dir_all(root.join(dir))?;
         }
         let agent = ureq::AgentBuilder::new()
+            .user_agent(USER_AGENT)
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(60))
             .build();
