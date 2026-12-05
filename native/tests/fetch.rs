@@ -171,6 +171,20 @@ fn server_errors_are_retried_then_reported_as_failures() {
 }
 
 #[test]
+fn concurrent_requests_for_one_url_download_once() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("inflight"), 6).unwrap();
+    let requests: Vec<Request> = (0..6)
+        .map(|_| Request { url: format!("{base}/slow.jar"), sha256: None })
+        .collect();
+    let results = store.fetch_many(&requests);
+    assert!(results.iter().all(|r| r.is_ok()));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let stats = store.stats();
+    assert_eq!((stats.hits, stats.misses), (5, 1));
+}
+
+#[test]
 fn fetch_many_keeps_order_and_reports_each_failure() {
     let (base, _) = serve();
     let store = Store::open(&temp_root("many"), 3).unwrap();
@@ -190,4 +204,22 @@ fn fetch_many_keeps_order_and_reports_each_failure() {
             }
         }
     }
+}
+
+#[test]
+fn redirects_are_followed() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("redirect"), 2).unwrap();
+    let fetched = store.fetch(&format!("{base}/redirect-rel"), None).unwrap();
+    assert_eq!(std::fs::read_to_string(&fetched.path).unwrap(), "body of /a.jar");
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn redirect_loops_fail_without_retry() {
+    let (base, count) = serve();
+    let store = Store::open(&temp_root("loop"), 2).unwrap();
+    let error = store.fetch(&format!("{base}/loop"), None).unwrap_err();
+    assert!(error.message.contains("too many redirects"));
+    assert_eq!(count.load(Ordering::SeqCst), 6);
 }
