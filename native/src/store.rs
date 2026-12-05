@@ -1,9 +1,10 @@
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -63,6 +64,21 @@ pub struct Store {
     misses: AtomicU64,
     bytes: AtomicU64,
     tmp_seq: AtomicU64,
+    inflight: Mutex<HashSet<String>>,
+    inflight_done: Condvar,
+}
+
+struct Slot<'a> {
+    store: &'a Store,
+    url: String,
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut set = self.store.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        set.remove(&self.url);
+        self.store.inflight_done.notify_all();
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -105,6 +121,8 @@ impl Store {
             misses: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             tmp_seq: AtomicU64::new(0),
+            inflight: Mutex::new(HashSet::new()),
+            inflight_done: Condvar::new(),
         })
     }
 
@@ -127,6 +145,15 @@ impl Store {
     fn tmp_path(&self) -> PathBuf {
         let seq = self.tmp_seq.fetch_add(1, Ordering::Relaxed);
         self.root.join("tmp").join(format!("{}-{}", std::process::id(), seq))
+    }
+
+    fn acquire(&self, url: &str) -> Slot<'_> {
+        let mut set = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        while set.contains(url) {
+            set = self.inflight_done.wait(set).unwrap_or_else(|e| e.into_inner());
+        }
+        set.insert(url.to_string());
+        Slot { store: self, url: url.to_string() }
     }
 
     fn read_index(&self, url: &str) -> Option<(String, Meta)> {
@@ -187,6 +214,7 @@ impl Store {
 
     pub fn fetch(&self, url: &str, expected: Option<&str>) -> Result<Fetched, FetchError> {
         let expected = expected.map(normalize_sha).transpose().map_err(FetchError::failure)?;
+        let _slot = self.acquire(url);
 
         if let Some(found) = self.lookup(url, expected.as_deref())? {
             self.hits.fetch_add(1, Ordering::Relaxed);
