@@ -126,39 +126,68 @@ impl Store {
         self.root.join("tmp").join(format!("{}-{}", std::process::id(), seq))
     }
 
-    fn indexed_object(&self, url: &str) -> Option<PathBuf> {
-        let recorded = fs::read_to_string(self.index_path(url)).ok()?;
-        let hash = normalize_sha(&recorded).ok()?;
-        let object = self.object_path(&hash);
-        object.is_file().then_some(object)
+    fn read_index(&self, url: &str) -> Option<(String, Meta)> {
+        let text = fs::read_to_string(self.index_path(url)).ok()?;
+        let mut lines = text.lines();
+        let hash = normalize_sha(lines.next()?).ok()?;
+        let meta = Meta {
+            etag: lines.next().unwrap_or("").to_string(),
+            last_modified: lines.next().unwrap_or("").to_string(),
+            content_type: lines.next().unwrap_or("").to_string(),
+        };
+        Some((hash, meta))
     }
 
-    fn write_index(&self, url: &str, hash: &str) -> Result<(), String> {
+    fn write_index(&self, url: &str, hash: &str, meta: &Meta) -> Result<(), String> {
         let tmp = self.tmp_path();
-        fs::write(&tmp, hash).map_err(|e| e.to_string())?;
+        let body = format!(
+            "{}\n{}\n{}\n{}\n",
+            hash,
+            one_line(&meta.etag),
+            one_line(&meta.last_modified),
+            one_line(&meta.content_type)
+        );
+        fs::write(&tmp, body).map_err(|e| e.to_string())?;
         fs::rename(&tmp, self.index_path(url)).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             e.to_string()
         })
     }
 
-    pub fn fetch(&self, url: &str, expected: Option<&str>) -> Result<PathBuf, String> {
-        let expected = expected.map(normalize_sha).transpose()?;
-        match &expected {
+    fn describe(&self, object: PathBuf, meta: Meta) -> Fetched {
+        let size = fs::metadata(&object).map(|m| m.len()).unwrap_or(0);
+        Fetched { path: object, size, from_cache: true, meta }
+    }
+
+    fn lookup(&self, url: &str, expected: Option<&str>) -> Result<Option<Fetched>, FetchError> {
+        match expected {
             Some(hash) => {
                 let object = self.object_path(hash);
-                if object.is_file() {
-                    self.write_index(url, hash)?;
-                    self.hits.fetch_add(1, Ordering::Relaxed);
-                    return Ok(object);
+                if !object.is_file() {
+                    return Ok(None);
                 }
+                let meta = match self.read_index(url) {
+                    Some((recorded, meta)) if recorded == hash => meta,
+                    _ => {
+                        self.write_index(url, hash, &Meta::default()).map_err(FetchError::failure)?;
+                        Meta::default()
+                    }
+                };
+                Ok(Some(self.describe(object, meta)))
             }
-            None => {
-                if let Some(object) = self.indexed_object(url) {
-                    self.hits.fetch_add(1, Ordering::Relaxed);
-                    return Ok(object);
-                }
-            }
+            None => Ok(self.read_index(url).and_then(|(hash, meta)| {
+                let object = self.object_path(&hash);
+                object.is_file().then(|| self.describe(object, meta))
+            })),
+        }
+    }
+
+    pub fn fetch(&self, url: &str, expected: Option<&str>) -> Result<Fetched, FetchError> {
+        let expected = expected.map(normalize_sha).transpose().map_err(FetchError::failure)?;
+
+        if let Some(found) = self.lookup(url, expected.as_deref())? {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(found);
         }
 
         let mut last = String::new();
