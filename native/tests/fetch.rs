@@ -440,3 +440,30 @@ fn prune_by_size_drops_least_recently_used_first() {
     assert_eq!(store.fetch(&format!("{}/one.jar", s.base), None, &Options { offline: true, ..plain() }).is_err(), true);
     assert!(store.fetch(&format!("{}/three.jar", s.base), None, &Options { offline: true, ..plain() }).is_ok());
 }
+
+#[test]
+fn clearing_the_gradle_cache_is_dry_run_first_and_touches_only_modules() {
+    use native_cache::gradle_cache::{clear_modules_cache, modules_cache};
+    let home = temp_root("gradle-home");
+    let artifact = modules_cache(&home).join("files-2.1/org.example/lib/1.0/abc");
+    std::fs::create_dir_all(&artifact).unwrap();
+    std::fs::write(artifact.join("lib-1.0.jar"), b"12345").unwrap();
+    std::fs::write(modules_cache(&home).join("modules-2.lock"), b"").unwrap();
+    let other = home.join("caches/jars-9");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("keep.txt"), b"keep").unwrap();
+
+    let dry = clear_modules_cache(&home, false).unwrap();
+    assert_eq!((dry.files, dry.bytes, dry.removed), (2, 5, false));
+    assert!(modules_cache(&home).is_dir());
+
+    let applied = clear_modules_cache(&home, true).unwrap();
+    assert!(applied.removed);
+    assert!(!modules_cache(&home).exists());
+    assert!(other.join("keep.txt").is_file());
+    let leftovers: Vec<_> = std::fs::read_dir(home.join("caches")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert_eq!(leftovers, vec!["jars-9".to_string()]);
+
+    let nothing = clear_modules_cache(&home, true).unwrap();
+    assert_eq!((nothing.files, nothing.removed), (0, false));
+}
