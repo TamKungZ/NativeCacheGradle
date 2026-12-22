@@ -102,6 +102,17 @@ enum Failure {
     Transient(String),
 }
 
+enum Downloaded {
+    Fresh(Fetched),
+    NotModified(Meta),
+}
+
+struct Entry {
+    hash: Option<String>,
+    meta: Meta,
+    fetched_at: u64,
+}
+
 pub struct Store {
     root: PathBuf,
     concurrency: usize,
@@ -204,26 +215,37 @@ impl Store {
         Slot { store: self, url: url.to_string() }
     }
 
-    fn read_index(&self, url: &str) -> Option<(String, Meta)> {
-        let text = fs::read_to_string(self.index_path(url)).ok()?;
+    fn read_entry(&self, url: &str) -> Option<Entry> {
+        let path = self.index_path(url);
+        let text = fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let hash = normalize_sha(lines.next()?).ok()?;
+        let first = lines.next()?;
+        let hash = if first == "-" { None } else { Some(normalize_sha(first).ok()?) };
         let meta = Meta {
             etag: lines.next().unwrap_or("").to_string(),
             last_modified: lines.next().unwrap_or("").to_string(),
             content_type: lines.next().unwrap_or("").to_string(),
         };
-        Some((hash, meta))
+        let fetched_at = lines.next().and_then(|l| l.parse().ok()).unwrap_or_else(|| {
+            fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        });
+        Some(Entry { hash, meta, fetched_at })
     }
 
-    fn write_index(&self, url: &str, hash: &str, meta: &Meta) -> Result<(), String> {
+    fn write_entry(&self, url: &str, entry: &Entry) -> Result<(), String> {
         let tmp = self.tmp_path();
         let body = format!(
-            "{}\n{}\n{}\n{}\n",
-            hash,
-            one_line(&meta.etag),
-            one_line(&meta.last_modified),
-            one_line(&meta.content_type)
+            "{}\n{}\n{}\n{}\n{}\n",
+            entry.hash.as_deref().unwrap_or("-"),
+            one_line(&entry.meta.etag),
+            one_line(&entry.meta.last_modified),
+            one_line(&entry.meta.content_type),
+            entry.fetched_at
         );
         fs::write(&tmp, body).map_err(|e| e.to_string())?;
         fs::rename(&tmp, self.index_path(url)).map_err(|e| {
@@ -247,7 +269,8 @@ impl Store {
                 let meta = match self.read_index(url) {
                     Some((recorded, meta)) if recorded == hash => meta,
                     _ => {
-                        self.write_index(url, hash, &Meta::default()).map_err(FetchError::failure)?;
+                        let adopted = Entry { hash: Some(hash.clone()), meta: Meta::default(), fetched_at: now };
+                        self.write_entry(url, &adopted).map_err(FetchError::failure)?;
                         Meta::default()
                     }
                 };
