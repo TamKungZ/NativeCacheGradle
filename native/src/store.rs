@@ -86,6 +86,14 @@ pub struct Stats {
     pub hits: u64,
     pub misses: u64,
     pub bytes: u64,
+    pub revalidated: u64,
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub struct Usage {
+    pub entries: u64,
+    pub objects: u64,
+    pub bytes: u64,
 }
 
 enum Failure {
@@ -101,6 +109,7 @@ pub struct Store {
     hits: AtomicU64,
     misses: AtomicU64,
     bytes: AtomicU64,
+    revalidated: AtomicU64,
     inflight: Mutex<HashSet<String>>,
     inflight_done: Condvar,
 }
@@ -157,6 +166,7 @@ impl Store {
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
+            revalidated: AtomicU64::new(0),
             inflight: Mutex::new(HashSet::new()),
             inflight_done: Condvar::new(),
         })
@@ -167,6 +177,7 @@ impl Store {
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
             bytes: self.bytes.load(Ordering::Relaxed),
+            revalidated: self.revalidated.load(Ordering::Relaxed),
         }
     }
 
