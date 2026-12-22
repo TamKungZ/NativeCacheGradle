@@ -89,3 +89,45 @@ fn head_flag_and_credentials_travel_through_the_request_line() {
         nc_close(handle);
     }
 }
+
+#[test]
+fn a_cache_directory_that_cannot_be_created_reports_why() {
+    unsafe {
+        let blocker = temp_root("blocker");
+        std::fs::write(&blocker, b"a file, not a directory").unwrap();
+        let inside = CString::new(blocker.join("cache").to_str().unwrap()).unwrap();
+        let handle = nc_open(inside.as_ptr(), 1);
+        assert!(handle.is_null());
+        let reason = take(nc_last_error());
+        assert!(reason.contains("cannot open the cache directory"), "{reason}");
+        assert!(reason.contains("cache"), "{reason}");
+    }
+}
+
+#[test]
+fn malformed_request_fields_are_errors_not_defaults() {
+    unsafe {
+        let base = serve();
+        let root = CString::new(temp_root("strict").to_str().unwrap()).unwrap();
+        let handle = nc_open(root.as_ptr(), 2);
+        let requests = [
+            format!("{base}/a.jar\t\t\t\tsoon"),
+            format!("{base}/a.jar\t\t\tx"),
+            format!("{base}/a.jar\t\tput"),
+            format!("{base}/a.jar\t\t\t\t\t\tAuthorization"),
+            format!("{base}/a.jar\t\t\t\t\tlater"),
+            format!("{base}/a.jar"),
+        ]
+        .join("\n");
+        let response = take(nc_fetch_many(handle, CString::new(requests).unwrap().as_ptr()));
+        let lines: Vec<&str> = response.split('\n').collect();
+        assert_eq!(lines.len(), 6);
+        assert!(lines[0].starts_with("err\t") && lines[0].contains("invalid max age"), "{}", lines[0]);
+        assert!(lines[1].starts_with("err\t") && lines[1].contains("unknown flag"), "{}", lines[1]);
+        assert!(lines[2].starts_with("err\t") && lines[2].contains("unknown operation"), "{}", lines[2]);
+        assert!(lines[3].starts_with("err\t") && lines[3].contains("not both"), "{}", lines[3]);
+        assert!(lines[4].starts_with("err\t") && lines[4].contains("invalid missing ttl"), "{}", lines[4]);
+        assert!(lines[5].starts_with("ok\t"), "{}", lines[5]);
+        nc_close(handle);
+    }
+}
