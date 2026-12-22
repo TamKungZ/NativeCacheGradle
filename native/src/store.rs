@@ -369,22 +369,11 @@ impl Store {
         }
     }
 
-    pub fn fetch(&self, url: &str, expected: Option<&str>) -> Result<Fetched, FetchError> {
-        let expected = expected.map(normalize_sha).transpose().map_err(FetchError::failure)?;
-        let _slot = self.acquire(url);
-
-        if let Some(found) = self.lookup(url, expected.as_deref())? {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(found);
-        }
-
+    fn retry<T>(&self, url: &str, mut operation: impl FnMut() -> Result<T, Failure>) -> Result<T, FetchError> {
         let mut last = String::new();
         for attempt in 1..=ATTEMPTS {
-            match self.download(url, expected.as_deref()) {
-                Ok(fetched) => {
-                    self.misses.fetch_add(1, Ordering::Relaxed);
-                    return Ok(fetched);
-                }
+            match operation() {
+                Ok(value) => return Ok(value),
                 Err(Failure::Missing(message)) => return Err(FetchError { missing: true, message }),
                 Err(Failure::Permanent(message)) => return Err(FetchError::failure(message)),
                 Err(Failure::Transient(message)) => {
