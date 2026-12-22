@@ -42,10 +42,15 @@ public class NativeCachePlugin implements Plugin<Object> {
             task.getCacheDir().set(project.getLayout().dir(project.provider(extension::getCacheDir)));
             task.getConcurrency().set(project.provider(extension::getConcurrency));
         });
-        project.afterEvaluate(evaluated -> install(evaluated.getGradle(), extension));
+        project.getTasks().register("nativeCacheStatus", NativeStatusTask.class, task -> {
+            task.setGroup("native cache");
+            task.setDescription("Shows the size of the native cache and of Gradle's own dependency cache.");
+            task.getCacheDir().set(project.getLayout().dir(project.provider(extension::getCacheDir)));
+            task.getGradleUserHome().set(project.getLayout().dir(project.provider(() -> project.getGradle().getGradleUserHomeDir())));
+        });
     }
 
-    private static void install(Gradle gradle, NativeCacheExtension extension) {
+    private static void install(Gradle gradle, NativeCacheExtension extension, File baseDir) {
         if (!extension.isEnabled() || Boolean.getBoolean("nativecache.disable")) {
             return;
         }
