@@ -13,63 +13,60 @@ import org.gradle.internal.resource.ReadableContent;
 import org.gradle.internal.resource.ResourceExceptions;
 import org.gradle.internal.resource.metadata.ExternalResourceMetaData;
 import org.gradle.internal.resource.transfer.ExternalResourceConnector;
+import org.gradle.internal.resource.transport.http.ApacheDirectoryListingParser;
 
 final class NativeResourceConnector implements ExternalResourceConnector {
-    private static final String[] IMMUTABLE_SUFFIXES = {
-        ".jar", ".pom", ".module", ".aar", ".zip", ".war", ".klib", ".asc", ".md5", ".sha1", ".sha256", ".sha512"
-    };
-
-    private final ExternalResourceConnector delegate;
+    private final ExternalResourceConnector uploader;
     private final NativeEngine engine;
+    private final String[] auth;
 
-    NativeResourceConnector(ExternalResourceConnector delegate, NativeEngine engine) {
-        this.delegate = delegate;
+    NativeResourceConnector(ExternalResourceConnector uploader, NativeEngine engine, String[] auth) {
+        this.uploader = uploader;
         this.engine = engine;
+        this.auth = auth;
     }
 
-    static boolean isImmutable(URI uri) {
-        String path = uri.getPath();
-        if (path == null || uri.getQuery() != null) {
-            return false;
+    static String describe(String message) {
+        String lower = message.toLowerCase(Locale.ROOT);
+        String hint = "";
+        if (lower.contains("certificate") || lower.contains("unknownissuer") || lower.contains("tls")) {
+            hint = " (the native engine verifies HTTPS with its own bundled CA list and does not use the JVM trust store)";
         }
-        String lower = path.toLowerCase(Locale.ROOT);
-        if (lower.contains("snapshot")) {
-            return false;
+        return "native-cache: " + message + hint;
+    }
+
+    private static ResourceException failure(URI uri, String message) {
+        return ResourceExceptions.getFailed(uri, new IOException(describe(message)));
+    }
+
+    private static URI requireHttp(URI uri) {
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw failure(uri, "unsupported URL scheme '" + scheme + "', only http and https repositories are handled");
         }
-        String name = lower.substring(lower.lastIndexOf('/') + 1);
-        if (name.startsWith("maven-metadata")) {
-            return false;
+        return uri;
+    }
+
+    private static InputStream open(URI uri, NativeSession.Outcome outcome) {
+        try {
+            return new FileInputStream(outcome.path);
+        } catch (IOException e) {
+            throw failure(uri, "cannot read the cached file " + outcome.path + ": " + e.getMessage());
         }
-        for (String suffix : IMMUTABLE_SUFFIXES) {
-            if (name.endsWith(suffix)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     @Override
     public <T> T withContent(ExternalResourceName location, boolean revalidate,
             ExternalResource.ContentAndMetadataAction<T> action) throws ResourceException {
-        URI uri = location.getUri();
-        if (revalidate || !isImmutable(uri)) {
-            return delegate.withContent(location, revalidate, action);
-        }
-
-        NativeSession.Outcome outcome = engine.fetch(uri.toString());
-        if (outcome == null || outcome.kind == NativeSession.Kind.FAILED) {
-            return delegate.withContent(location, revalidate, action);
+        URI uri = requireHttp(location.getUri());
+        NativeSession.Outcome outcome = engine.fetch(engine.policy().request(uri, revalidate, false, auth));
+        if (outcome.kind == NativeSession.Kind.FAILED) {
+            throw failure(uri, outcome.message);
         }
         if (outcome.kind == NativeSession.Kind.MISSING) {
             return null;
         }
-
-        InputStream stream;
-        try {
-            stream = new FileInputStream(outcome.path);
-        } catch (IOException e) {
-            return delegate.withContent(location, revalidate, action);
-        }
+        InputStream stream = open(uri, outcome);
         try (InputStream in = stream) {
             return action.execute(in, new NativeMetaData(uri, outcome));
         } catch (IOException e) {
@@ -79,16 +76,37 @@ final class NativeResourceConnector implements ExternalResourceConnector {
 
     @Override
     public ExternalResourceMetaData getMetaData(ExternalResourceName location, boolean revalidate) throws ResourceException {
-        return delegate.getMetaData(location, revalidate);
+        URI uri = requireHttp(location.getUri());
+        NativeSession.Outcome outcome = engine.fetch(engine.policy().request(uri, revalidate, true, auth));
+        if (outcome.kind == NativeSession.Kind.FAILED) {
+            throw failure(uri, outcome.message);
+        }
+        if (outcome.kind == NativeSession.Kind.MISSING) {
+            return null;
+        }
+        return new NativeMetaData(uri, outcome);
     }
 
     @Override
     public List<String> list(ExternalResourceName parent) throws ResourceException {
-        return delegate.list(parent);
+        URI uri = requireHttp(parent.getUri());
+        NativeSession.Outcome outcome = engine.fetch(engine.policy().request(uri, true, false, auth));
+        if (outcome.kind == NativeSession.Kind.FAILED) {
+            throw failure(uri, outcome.message);
+        }
+        if (outcome.kind == NativeSession.Kind.MISSING) {
+            return null;
+        }
+        InputStream stream = open(uri, outcome);
+        try (InputStream in = stream) {
+            return new ApacheDirectoryListingParser().parse(uri, in, outcome.contentType.isEmpty() ? null : outcome.contentType);
+        } catch (Exception e) {
+            throw new ResourceException(uri, String.format("Unable to parse HTTP directory listing for '%s'.", uri), e);
+        }
     }
 
     @Override
     public void upload(ReadableContent resource, ExternalResourceName destination) throws IOException {
-        delegate.upload(resource, destination);
+        uploader.upload(resource, destination);
     }
 }
