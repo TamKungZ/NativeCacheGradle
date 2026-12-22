@@ -6,11 +6,17 @@ import com.sun.jna.Pointer;
 public interface NativeCacheLibrary extends Library {
     Pointer nc_open(String root, int concurrency);
 
+    Pointer nc_last_error();
+
     void nc_close(Pointer handle);
 
     Pointer nc_fetch_many(Pointer handle, String requests);
 
     Pointer nc_stats(Pointer handle);
+
+    Pointer nc_usage(Pointer handle);
+
+    Pointer nc_prune(Pointer handle, long maxAgeSeconds, long maxBytes);
 
     void nc_free_string(Pointer value);
 }
