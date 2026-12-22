@@ -266,3 +266,62 @@ fn redirect_loops_fail_without_retry() {
     assert!(error.message.contains("too many redirects"));
     assert_eq!(s.count.load(Ordering::SeqCst), 6);
 }
+
+#[test]
+fn revalidation_uses_a_conditional_request_and_keeps_the_object() {
+    let s = serve();
+    let store = Store::open(&temp_root("reval"), 2).unwrap();
+    let url = format!("{}/meta.jar", s.base);
+    let first = store.fetch(&url, None, &plain()).unwrap();
+    let again = store.fetch(&url, None, &Options { revalidate: true, ..plain() }).unwrap();
+    assert_eq!(again.source, Source::Revalidated);
+    assert_eq!(again.path, first.path);
+    assert_eq!(s.count.load(Ordering::SeqCst), 2);
+    let stats = store.stats();
+    assert_eq!((stats.misses, stats.revalidated, stats.bytes), (1, 1, first.size));
+}
+
+#[test]
+fn max_age_decides_between_hit_and_revalidation() {
+    let s = serve();
+    let store = Store::open(&temp_root("ttl"), 2).unwrap();
+    let url = format!("{}/meta.jar", s.base);
+    store.fetch(&url, None, &plain()).unwrap();
+    let fresh = store.fetch(&url, None, &Options { max_age: Some(3600), ..plain() }).unwrap();
+    assert_eq!(fresh.source, Source::Hit);
+    assert_eq!(s.count.load(Ordering::SeqCst), 1);
+    let stale = store.fetch(&url, None, &Options { max_age: Some(0), ..plain() }).unwrap();
+    assert_eq!(stale.source, Source::Revalidated);
+    assert_eq!(s.count.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn changed_content_is_downloaded_again_on_revalidation() {
+    let s = serve();
+    let store = Store::open(&temp_root("changed"), 2).unwrap();
+    let url = format!("{}/changing.jar", s.base);
+    let first = store.fetch(&url, None, &plain()).unwrap();
+    let second = store.fetch(&url, None, &Options { revalidate: true, ..plain() }).unwrap();
+    assert_eq!(second.source, Source::Downloaded);
+    assert_ne!(first.path, second.path);
+    assert_eq!(std::fs::read_to_string(&second.path).unwrap(), "version 1");
+    let third = store.fetch(&url, None, &Options { max_age: Some(3600), ..plain() }).unwrap();
+    assert_eq!(third.path, second.path);
+}
+
+#[test]
+fn missing_results_are_cached_for_the_configured_time() {
+    let s = serve();
+    let store = Store::open(&temp_root("negative"), 2).unwrap();
+    let url = format!("{}/missing", s.base);
+    let cached = Options { missing_ttl: 60, ..plain() };
+    assert!(store.fetch(&url, None, &cached).unwrap_err().missing);
+    let second = store.fetch(&url, None, &cached).unwrap_err();
+    assert!(second.missing);
+    assert!(second.message.contains("cached"));
+    assert_eq!(s.count.load(Ordering::SeqCst), 1);
+    assert!(store.fetch(&url, None, &Options { revalidate: true, ..cached.clone() }).unwrap_err().missing);
+    assert_eq!(s.count.load(Ordering::SeqCst), 2);
+    assert!(store.fetch(&url, None, &plain()).unwrap_err().missing);
+    assert_eq!(s.count.load(Ordering::SeqCst), 3);
+}
