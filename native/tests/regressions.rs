@@ -88,3 +88,38 @@ fn an_unasked_304_is_an_error_not_a_panic() {
     let error = store.fetch(&format!("{base}/a.jar"), None, &Options::default()).unwrap_err();
     assert!(error.message.contains("304"), "{}", error.message);
 }
+
+#[test]
+fn after_head_sees_a_change_the_old_content_is_not_served() {
+    let base = serve(|method, _, n| {
+        let version = if n == 0 { 1 } else { 2 };
+        let body = format!("v{version}");
+        let answer = ok(&format!("ETag: \"{version}\"\r\n"), &body);
+        if method == "HEAD" { answer.trim_end_matches(&body).to_string() } else { answer }
+    });
+    let store = Store::open(&temp_root("head-change"), 1).unwrap();
+    let url = format!("{base}/a.jar");
+    store.fetch(&url, None, &Options::default()).unwrap();
+    let head = store.fetch(&url, None, &Options { head: true, revalidate: true, ..Options::default() }).unwrap();
+    assert_eq!(head.source, Source::Head);
+    let after = store.fetch(&url, None, &Options::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(after.path).unwrap(), "v2");
+}
+
+#[test]
+fn two_stores_on_one_directory_do_not_share_temporary_files() {
+    let base = serve(|_, path, _| ok("", &path.repeat(20_000)));
+    let root = temp_root("two-stores");
+    let (one, two) = (Store::open(&root, 1).unwrap(), Store::open(&root, 1).unwrap());
+    let fetch = |store: &Store, name: &str| {
+        for i in 0..40 {
+            let path = format!("/{name}{i}");
+            let got = store.fetch(&format!("{base}{path}"), None, &Options::default()).unwrap();
+            assert_eq!(std::fs::read_to_string(got.path).unwrap(), path.repeat(20_000), "corrupted object for {path}");
+        }
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| fetch(&one, "left"));
+        scope.spawn(|| fetch(&two, "right"));
+    });
+}
