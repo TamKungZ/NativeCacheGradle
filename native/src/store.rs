@@ -336,10 +336,36 @@ impl Store {
                 };
                 return Ok(self.served(url, hash, meta, Source::Hit));
             }
-            None => Ok(self.read_index(url).and_then(|(hash, meta)| {
-                let object = self.object_path(&hash);
-                object.is_file().then(|| self.describe(object, meta))
-            })),
+        }
+
+        if opts.offline {
+            return match &entry {
+                Some(Entry { hash: Some(h), meta, .. }) if self.object_path(h).is_file() => {
+                    Ok(self.served(url, h, meta.clone(), Source::Hit))
+                }
+                Some(Entry { hash: None, .. }) => Err(Self::cached_missing(url)),
+                _ => Err(FetchError::failure(format!("{url}: not in the native cache and offline mode is on"))),
+            };
+        }
+
+        if let Some(e) = &entry {
+            let age = now.saturating_sub(e.fetched_at);
+            match &e.hash {
+                Some(h) if self.object_path(h).is_file() => {
+                    let fresh = !opts.revalidate && e.fetched_at > 0 && opts.max_age.map_or(true, |max| age < max);
+                    if fresh {
+                        return Ok(self.served(url, h, e.meta.clone(), Source::Hit));
+                    }
+                }
+                None if !opts.revalidate && age < opts.missing_ttl => return Err(Self::cached_missing(url)),
+                _ => {}
+            }
+        }
+
+        if opts.head {
+            self.head(url, entry.as_ref(), opts, now)
+        } else {
+            self.get(url, expected.as_deref(), entry.as_ref(), opts, now)
         }
     }
 
