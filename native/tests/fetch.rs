@@ -344,6 +344,27 @@ fn offline_serves_cache_and_never_touches_the_network() {
 }
 
 #[test]
+fn head_reads_metadata_without_storing_content() {
+    let s = serve();
+    let store = Store::open(&temp_root("head"), 2).unwrap();
+    let url = format!("{}/meta.jar", s.base);
+    let head = Options { head: true, ..plain() };
+    let cold = store.fetch(&url, None, &head).unwrap();
+    assert_eq!(cold.source, Source::Head);
+    assert_eq!(cold.size, "body of /meta.jar".len() as u64);
+    assert_eq!(cold.meta.etag, "\"abc123\"");
+    assert_eq!(store.usage().objects, 0);
+    assert_eq!(s.log.lock().unwrap()[0], "HEAD /meta.jar auth=");
+
+    store.fetch(&url, None, &plain()).unwrap();
+    let revalidated = store.fetch(&url, None, &Options { head: true, max_age: Some(0), ..plain() }).unwrap();
+    assert_eq!(revalidated.source, Source::Revalidated);
+    let cached = store.fetch(&url, None, &Options { head: true, max_age: Some(3600), ..plain() }).unwrap();
+    assert_eq!(cached.source, Source::Hit);
+    assert!(store.fetch(&format!("{}/missing", s.base), None, &head).unwrap_err().missing);
+}
+
+#[test]
 fn credentials_go_to_the_origin_only() {
     let other = serve();
     let s = serve_with(Some(other.base.clone()));
@@ -361,4 +382,61 @@ fn credentials_go_to_the_origin_only() {
     let leaked = other.log.lock().unwrap().iter().any(|l| l.contains("Basic"));
     assert!(!leaked, "credentials were forwarded to another origin");
     assert_eq!(other.log.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn prune_removes_entries_older_than_the_limit_and_their_objects() {
+    let s = serve();
+    let root = temp_root("prune-age");
+    let store = Store::open(&root, 2).unwrap();
+    store.fetch(&format!("{}/old.jar", s.base), None, &plain()).unwrap();
+    age_files(&root.join("index"), 3 * 86_400);
+    age_files(&root.join("objects"), 3 * 86_400);
+    store.fetch(&format!("{}/new.jar", s.base), None, &plain()).unwrap();
+    assert_eq!(store.usage().entries, 2);
+
+    let report = store.prune(Some(Duration::from_secs(86_400)), None);
+    assert_eq!((report.entries_removed, report.objects_removed), (1, 1));
+    assert_eq!(report.bytes_freed, "body of /old.jar".len() as u64);
+    let usage = store.usage();
+    assert_eq!((usage.entries, usage.objects), (1, 1));
+    assert_eq!(store.fetch(&format!("{}/new.jar", s.base), None, &plain()).unwrap().source, Source::Hit);
+}
+
+#[test]
+fn prune_keeps_recent_unreferenced_objects_for_in_flight_downloads() {
+    let s = serve();
+    let root = temp_root("prune-grace");
+    let store = Store::open(&root, 2).unwrap();
+    store.fetch(&format!("{}/a.jar", s.base), None, &plain()).unwrap();
+    age_files(&root.join("index"), 3 * 86_400);
+    let report = store.prune(Some(Duration::from_secs(86_400)), None);
+    assert_eq!((report.entries_removed, report.objects_removed), (1, 0));
+}
+
+#[test]
+fn prune_by_size_drops_least_recently_used_first() {
+    let s = serve();
+    let root = temp_root("prune-size");
+    let store = Store::open(&root, 2).unwrap();
+    let names = ["one.jar", "two.jar", "three.jar"];
+    for (i, name) in names.iter().enumerate() {
+        store.fetch(&format!("{}/{name}", s.base), None, &plain()).unwrap();
+        for entry in std::fs::read_dir(root.join("index")).unwrap().flatten() {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            if text.starts_with(&sha_of(&format!("body of /{name}"))) {
+                let when = SystemTime::now() - Duration::from_secs(1000 * (10 - i as u64));
+                std::fs::OpenOptions::new().write(true).open(entry.path()).unwrap().set_modified(when).unwrap();
+            }
+        }
+    }
+    age_files(&root.join("objects"), 3600);
+    let each = "body of /one.jar".len() as u64;
+    let report = store.prune(None, Some(each * 2 + 2));
+    assert_eq!(report.entries_removed, 1);
+    assert_eq!(report.objects_removed, 1);
+    let remaining = store.usage();
+    assert_eq!((remaining.entries, remaining.objects), (2, 2));
+    assert_eq!(store.fetch(&format!("{}/one.jar", s.base), None, &Options { offline: true, ..plain() }).is_err(), true);
+    assert!(store.fetch(&format!("{}/three.jar", s.base), None, &Options { offline: true, ..plain() }).is_ok());
 }
