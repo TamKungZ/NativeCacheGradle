@@ -204,6 +204,36 @@ class NativeFetchFunctionalTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("gradleVersions")
+    void aPlainCredentialsBlockIsSentAsBasicAuthentication(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "");
+            String build = new String(Files.readAllBytes(projectDir.resolve("build.gradle")), StandardCharsets.UTF_8);
+            write("build.gradle", build.replace("/repo'", "/private'\n"
+                    + "        credentials {\n            username = 'user'\n            password = 'pw'\n        }"));
+
+            BuildResult result = runner(installation, "auth").withArguments("printClasspath", "--stacktrace").build();
+            assertTrue(result.getOutput().contains("lib-1.0.jar"), result.getOutput());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void applyingInKotlinSettingsRegistersTheTasks(String name, File installation) throws Exception {
+        write("settings.gradle.kts", "plugins { id(\"dev.tamkungz.nativecache\") }\n"
+                + "rootProject.name = \"sample\"\n"
+                + "configure<dev.tamkungz.nativecache.NativeCacheExtension> { setCacheDir(\"relative-cache\") }\n");
+
+        BuildResult result = runner(installation, "settings").withArguments("nativeCacheStatus", "nativeFetch", "--stacktrace").build();
+        File expected = new File(projectDir.toFile().getCanonicalFile(), "relative-cache");
+        assertTrue(result.getOutput().contains(expected.getPath() + ": 0 entries"), result.getOutput());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
     void aMistypedHashIsNotSilentlyIgnored(String name, File installation) throws Exception {
         Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
         HttpServer server = start(served);
