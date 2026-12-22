@@ -387,7 +387,67 @@ impl Store {
         Err(FetchError::failure(format!("{url}: {last}")))
     }
 
-    fn connect(&self, url: &str) -> Result<ureq::Response, Failure> {
+    fn get(&self, url: &str, expected: Option<&str>, entry: Option<&Entry>, opts: &Options, now: u64) -> Result<Fetched, FetchError> {
+        let conditional = entry.filter(|e| e.hash.as_ref().map_or(false, |h| self.object_path(h).is_file()));
+        let outcome = self.retry(url, || self.download(url, expected, conditional, opts));
+        match outcome {
+            Ok(Downloaded::Fresh(fetched)) => {
+                self.misses.fetch_add(1, Ordering::Relaxed);
+                Ok(fetched)
+            }
+            Ok(Downloaded::NotModified(fresh_meta)) => {
+                let current = conditional.expect("304 without a conditional request");
+                let hash = current.hash.clone().expect("conditional entry has a hash");
+                let meta = Meta {
+                    etag: if fresh_meta.etag.is_empty() { current.meta.etag.clone() } else { fresh_meta.etag },
+                    last_modified: if fresh_meta.last_modified.is_empty() { current.meta.last_modified.clone() } else { fresh_meta.last_modified },
+                    content_type: current.meta.content_type.clone(),
+                };
+                let renewed = Entry { hash: Some(hash.clone()), meta: meta.clone(), fetched_at: now };
+                self.write_entry(url, &renewed).map_err(FetchError::failure)?;
+                Ok(self.served(url, &hash, meta, Source::Revalidated))
+            }
+            Err(error) => {
+                if error.missing {
+                    self.mark_missing(url)?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn head(&self, url: &str, entry: Option<&Entry>, opts: &Options, now: u64) -> Result<Fetched, FetchError> {
+        let response = self.retry(url, || self.connect("HEAD", url, &[], opts.auth.as_ref()));
+        let response = match response {
+            Ok(r) => r,
+            Err(error) => {
+                if error.missing {
+                    self.mark_missing(url)?;
+                }
+                return Err(error);
+            }
+        };
+        let meta = meta_of(&response);
+        let size = response.header("content-length").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        if let Some(e) = entry {
+            if let Some(hash) = &e.hash {
+                if self.object_path(hash).is_file() && same_validators(&e.meta, &meta) {
+                    let renewed = Entry { hash: Some(hash.clone()), meta: e.meta.clone(), fetched_at: now };
+                    self.write_entry(url, &renewed).map_err(FetchError::failure)?;
+                    return Ok(self.served(url, hash, e.meta.clone(), Source::Revalidated));
+                }
+                let comparable = (!e.meta.etag.is_empty() && !meta.etag.is_empty())
+                    || (!e.meta.last_modified.is_empty() && !meta.last_modified.is_empty());
+                if comparable && !same_validators(&e.meta, &meta) {
+                    let outdated = Entry { hash: Some(hash.clone()), meta: e.meta.clone(), fetched_at: 0 };
+                    self.write_entry(url, &outdated).map_err(FetchError::failure)?;
+                }
+            }
+        }
+        Ok(Fetched { path: PathBuf::new(), size, source: Source::Head, meta })
+    }
+
+    fn connect(&self, method: &str, url: &str, headers: &[(&str, &str)], auth: Option<&(String, String)>) -> Result<ureq::Response, Failure> {
         let mut current = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
             let mut request = self.agent.request(method, &current);
@@ -433,14 +493,23 @@ impl Store {
         Ok(target.into())
     }
 
-    fn download(&self, url: &str, expected: Option<&str>) -> Result<Fetched, Failure> {
-        let response = self.connect(url)?;
-
-        let meta = Meta {
-            etag: one_line(response.header("etag").unwrap_or("")),
-            last_modified: one_line(response.header("last-modified").unwrap_or("")),
-            content_type: one_line(response.header("content-type").unwrap_or("")),
-        };
+    fn download(&self, url: &str, expected: Option<&str>, conditional: Option<&Entry>, opts: &Options) -> Result<Downloaded, Failure> {
+        let mut headers: Vec<(&str, &str)> = Vec::new();
+        if let Some(e) = conditional {
+            if !e.meta.etag.is_empty() {
+                headers.push(("If-None-Match", e.meta.etag.as_str()));
+            } else if !e.meta.last_modified.is_empty() {
+                headers.push(("If-Modified-Since", e.meta.last_modified.as_str()));
+            }
+        }
+        let response = self.connect("GET", url, &headers, opts.auth.as_ref())?;
+        let meta = meta_of(&response);
+        if response.status() == 304 {
+            if headers.is_empty() {
+                return Err(Failure::Permanent(format!("{url}: HTTP 304 to a request that had no condition")));
+            }
+            return Ok(Downloaded::NotModified(meta));
+        }
 
         let tmp = self.tmp_path();
         let (hash, size) = match Self::stream_to(&tmp, response.into_reader()) {
@@ -454,9 +523,7 @@ impl Store {
         if let Some(exp) = expected {
             if exp != hash {
                 let _ = fs::remove_file(&tmp);
-                return Err(Failure::Permanent(format!(
-                    "{url}: sha256 mismatch, expected {exp}, got {hash}"
-                )));
+                return Err(Failure::Permanent(format!("{url}: sha256 mismatch, expected {exp}, got {hash}")));
             }
         }
 
@@ -474,8 +541,9 @@ impl Store {
         }
 
         self.bytes.fetch_add(size, Ordering::Relaxed);
-        self.write_index(url, &hash, &meta).map_err(Failure::Transient)?;
-        Ok(Fetched { path: object, size, from_cache: false, meta })
+        let entry = Entry { hash: Some(hash), meta: meta.clone(), fetched_at: now_secs() };
+        self.write_entry(url, &entry).map_err(Failure::Transient)?;
+        Ok(Downloaded::Fresh(Fetched { path: object, size, source: Source::Downloaded, meta }))
     }
 
     fn stream_to(path: &Path, mut reader: impl Read) -> std::io::Result<(String, u64)> {
@@ -506,7 +574,7 @@ impl Store {
                 scope.spawn(|| loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(request) = requests.get(i) else { break };
-                    let outcome = self.fetch(&request.url, request.sha256.as_deref());
+                    let outcome = self.fetch(&request.url, request.sha256.as_deref(), &request.options);
                     results.lock().unwrap()[i] = Some(outcome);
                 });
             }
