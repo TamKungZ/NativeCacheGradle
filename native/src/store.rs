@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ATTEMPTS: u32 = 3;
 const USER_AGENT: &str = "native-cache/0.1";
 const MAX_REDIRECTS: u32 = 5;
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub struct Request {
     pub url: String,
@@ -63,7 +64,6 @@ pub struct Store {
     hits: AtomicU64,
     misses: AtomicU64,
     bytes: AtomicU64,
-    tmp_seq: AtomicU64,
     inflight: Mutex<HashSet<String>>,
     inflight_done: Condvar,
 }
@@ -120,7 +120,6 @@ impl Store {
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
-            tmp_seq: AtomicU64::new(0),
             inflight: Mutex::new(HashSet::new()),
             inflight_done: Condvar::new(),
         })
@@ -143,8 +142,9 @@ impl Store {
     }
 
     fn tmp_path(&self) -> PathBuf {
-        let seq = self.tmp_seq.fetch_add(1, Ordering::Relaxed);
-        self.root.join("tmp").join(format!("{}-{}", std::process::id(), seq))
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        self.root.join("tmp").join(format!("{}-{}-{}", std::process::id(), nanos, seq))
     }
 
     fn acquire(&self, url: &str) -> Slot<'_> {
