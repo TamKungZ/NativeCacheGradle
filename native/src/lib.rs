@@ -175,6 +175,36 @@ pub unsafe extern "C" fn nc_stats(handle: *const Store) -> *mut c_char {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn nc_usage(handle: *const Store) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| match handle.as_ref() {
+        Some(store) => {
+            let u = store.usage();
+            into_c_string(format!("{}\t{}\t{}", u.entries, u.objects, u.bytes))
+        }
+        None => null_mut(),
+    }))
+    .unwrap_or(null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nc_prune(handle: *const Store, max_age_secs: u64, max_bytes: u64) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| match handle.as_ref() {
+        Some(store) => {
+            let report = store.prune(
+                (max_age_secs > 0).then(|| Duration::from_secs(max_age_secs)),
+                (max_bytes > 0).then_some(max_bytes),
+            );
+            into_c_string(format!(
+                "{}\t{}\t{}\t{}",
+                report.entries_removed, report.objects_removed, report.bytes_freed, report.errors
+            ))
+        }
+        None => null_mut(),
+    }))
+    .unwrap_or(null_mut())
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn nc_free_string(value: *mut c_char) {
     if !value.is_null() {
         drop(CString::from_raw(value));
