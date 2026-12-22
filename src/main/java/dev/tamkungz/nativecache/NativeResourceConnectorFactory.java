@@ -27,10 +27,7 @@ final class NativeResourceConnectorFactory implements ResourceConnectorFactory {
 
     @Override
     public ExternalResourceConnector createResourceConnector(ResourceConnectorSpecification connectionDetails) {
-        ExternalResourceConnector original = delegate.createResourceConnector(connectionDetails);
-        if (!connectionDetails.getAuthentications().isEmpty()) {
-            return original;
-        }
-        return new NativeResourceConnector(original, engine);
+        String[] auth = AuthHeaders.from(connectionDetails);
+        return new NativeResourceConnector(delegate.createResourceConnector(connectionDetails), engine, auth);
     }
 }
