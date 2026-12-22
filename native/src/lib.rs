@@ -1,10 +1,31 @@
 pub mod store;
 
+use std::any::Any;
+use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr::null_mut;
-use store::{Request, Store};
+use std::time::Duration;
+use store::{Options, Request, Store};
+
+thread_local! {
+    static LAST_ERROR: RefCell<String> = RefCell::new(String::new());
+}
+
+fn set_error(message: impl Into<String>) {
+    LAST_ERROR.with(|slot| *slot.borrow_mut() = message.into());
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
 
 fn into_c_string(value: String) -> *mut c_char {
     CString::new(value.replace('\0', ""))
@@ -27,14 +48,33 @@ fn single_line(message: &str) -> String {
 pub unsafe extern "C" fn nc_open(root: *const c_char, concurrency: u32) -> *mut Store {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(root) = read_str(root) else {
+            set_error("the cache directory is not valid UTF-8 text");
             return null_mut();
         };
         match Store::open(Path::new(root), concurrency as usize) {
             Ok(store) => Box::into_raw(Box::new(store)),
-            Err(_) => null_mut(),
+            Err(e) => {
+                set_error(format!("cannot open the cache directory {root}: {e}"));
+                null_mut()
+            }
         }
-    }))
-    .unwrap_or(null_mut())
+    })) {
+        Ok(handle) => handle,
+        Err(payload) => {
+            set_error(format!("internal error: {}", panic_message(payload.as_ref())));
+            null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nc_last_error() -> *mut c_char {
+    let message = LAST_ERROR.with(|slot| slot.borrow().clone());
+    if message.is_empty() {
+        null_mut()
+    } else {
+        into_c_string(message)
+    }
 }
 
 #[no_mangle]
