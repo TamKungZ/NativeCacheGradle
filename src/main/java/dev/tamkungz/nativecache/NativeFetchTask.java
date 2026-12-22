@@ -60,7 +60,10 @@ public abstract class NativeFetchTask extends DefaultTask {
 
     private static NativeSession.Request parse(String entry) {
         int cut = entry.lastIndexOf('#');
-        if (cut >= 0 && SHA256.matcher(entry.substring(cut + 1)).matches()) {
+        if (cut >= 0) {
+            if (!SHA256.matcher(entry.substring(cut + 1)).matches()) {
+                throw new GradleException("native-cache: '" + entry + "' has a '#' that is not followed by a 64 character sha256");
+            }
             return new NativeSession.Request(entry.substring(0, cut), entry.substring(cut + 1));
         }
         return new NativeSession.Request(entry, null);
