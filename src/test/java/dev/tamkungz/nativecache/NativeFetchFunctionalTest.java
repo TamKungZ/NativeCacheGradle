@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
+import org.junit.jupiter.api.io.CleanupMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -28,12 +29,15 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class NativeFetchFunctionalTest {
     private static final String BODY = "hello jar";
-    private static final Pattern STATS = Pattern.compile("native cache: (\\d+) served locally, (\\d+) downloaded");
+    private static final String JAR = "/repo/demo/lib/1.0/lib-1.0.jar";
+    private static final String POM = "/repo/demo/lib/1.0/lib-1.0.pom";
+    private static final String MODULE = "/repo/demo/lib/1.0/lib-1.0.module";
+    private static final Pattern STATS = Pattern.compile("native cache: (\\d+) served locally \\((\\d+) revalidated\\), (\\d+) downloaded");
 
     @TempDir
     Path projectDir;
 
-    @TempDir
+    @TempDir(cleanup = CleanupMode.NEVER)
     Path gradleHomes;
 
     static Stream<Arguments> gradleVersions() {
@@ -87,26 +91,64 @@ class NativeFetchFunctionalTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("gradleVersions")
-    void dependencyResolutionIsServedFromNativeCacheOnAFreshGradleHome(String name, File installation) throws Exception {
+    void aFreshGradleHomeIsServedFromTheNativeCache(String name, File installation) throws Exception {
         Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
         HttpServer server = start(served);
         try {
-            writeResolveBuild(server.getAddress().getPort());
+            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "");
 
             BuildResult first = runner(installation, "home-a").withArguments("printClasspath", "--stacktrace").build();
             assertTrue(first.getOutput().contains("lib-1.0.jar"), first.getOutput());
-            int[] firstStats = stats(first);
-            assertEquals(0, firstStats[0], first.getOutput());
-            assertTrue(firstStats[1] >= 1, first.getOutput());
-            assertEquals(1, served.get("/repo/demo/lib/1.0/lib-1.0.jar").get());
+            assertEquals(0, stats(first)[0], first.getOutput());
+            assertTrue(stats(first)[1] >= 1, first.getOutput());
+            assertEquals(1, served.get(JAR).get());
 
             BuildResult second = runner(installation, "home-b").withArguments("printClasspath", "--stacktrace").build();
             assertTrue(second.getOutput().contains("lib-1.0.jar"), second.getOutput());
-            int[] secondStats = stats(second);
-            assertTrue(secondStats[0] >= 1, second.getOutput());
-            assertEquals(0, secondStats[1], second.getOutput());
-            assertEquals(1, served.get("/repo/demo/lib/1.0/lib-1.0.jar").get());
-            assertEquals(1, served.get("/repo/demo/lib/1.0/lib-1.0.pom").get());
+            assertTrue(stats(second)[0] >= 1, second.getOutput());
+            assertEquals(0, stats(second)[1], second.getOutput());
+            assertEquals(1, served.get(JAR).get());
+            assertEquals(1, served.get(POM).get());
+            AtomicInteger moduleRequests = served.get(MODULE);
+            assertTrue(moduleRequests == null || moduleRequests.get() == 1, "the 404 for the module file was asked again: " + moduleRequests);
+
+            BuildResult status = runner(installation, "home-b").withArguments("nativeCacheStatus", "--stacktrace").build();
+            assertTrue(status.getOutput().contains("native cache"), status.getOutput());
+            assertTrue(status.getOutput().contains("gradle cache"), status.getOutput());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void offlineUsesOnlyTheNativeCache(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "");
+            runner(installation, "off-a").withArguments("printClasspath", "--stacktrace").build();
+            int jarRequests = served.get(JAR).get();
+
+            BuildResult offline = runner(installation, "off-b").withArguments("printClasspath", "-Dnativecache.offline=true", "--stacktrace").build();
+            assertTrue(offline.getOutput().contains("lib-1.0.jar"), offline.getOutput());
+            assertEquals(jarRequests, served.get(JAR).get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void aServerErrorFailsTheBuildAndSaysWhy(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort(), "demo:forbidden:1.0", "");
+
+            BuildResult result = runner(installation, "err-a").withArguments("printClasspath", "--stacktrace").buildAndFail();
+            assertTrue(result.getOutput().contains("native-cache:"), result.getOutput());
+            assertTrue(result.getOutput().contains("403"), result.getOutput());
         } finally {
             server.stop(0);
         }
@@ -115,7 +157,7 @@ class NativeFetchFunctionalTest {
     private static int[] stats(BuildResult result) {
         Matcher matcher = STATS.matcher(result.getOutput());
         assertTrue(matcher.find(), result.getOutput());
-        return new int[] {Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2))};
+        return new int[] {Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(3))};
     }
 
     private GradleRunner runner(File installation, String gradleHome) throws IOException {
@@ -139,7 +181,7 @@ class NativeFetchFunctionalTest {
                 + "}\n");
     }
 
-    private void writeResolveBuild(int port) throws IOException {
+    private void writeResolveBuild(int port, String dependency, String extraConfig) throws IOException {
         write("settings.gradle", "rootProject.name = 'sample'\n");
         write("build.gradle", "plugins {\n"
                 + "    id 'java'\n"
@@ -147,6 +189,7 @@ class NativeFetchFunctionalTest {
                 + "}\n"
                 + "nativeCache {\n"
                 + "    cacheDir = file('native-cache')\n"
+                + "    " + extraConfig + "\n"
                 + "}\n"
                 + "repositories {\n"
                 + "    maven {\n"
@@ -155,7 +198,7 @@ class NativeFetchFunctionalTest {
                 + "    }\n"
                 + "}\n"
                 + "dependencies {\n"
-                + "    implementation 'demo:lib:1.0'\n"
+                + "    implementation '" + dependency + "'\n"
                 + "}\n"
                 + "tasks.register('printClasspath') {\n"
                 + "    doLast {\n"
@@ -173,14 +216,23 @@ class NativeFetchFunctionalTest {
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
             served.computeIfAbsent(path, key -> new AtomicInteger()).incrementAndGet();
+            if (path.startsWith("/private/")) {
+                if (!"Basic dXNlcjpwdw==".equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    exchange.sendResponseHeaders(401, -1);
+                    exchange.close();
+                    return;
+                }
+                path = "/repo/" + path.substring("/private/".length());
+            }
             byte[] body;
-            if (path.equals("/a.jar") || path.equals("/repo/demo/lib/1.0/lib-1.0.jar")) {
+            if (path.equals("/a.jar") || path.equals(JAR)) {
                 body = BODY.getBytes(StandardCharsets.UTF_8);
-            } else if (path.equals("/repo/demo/lib/1.0/lib-1.0.pom")) {
-                body = ("<project xmlns=\"http://maven.apache.org/POM/4.0.0\">"
-                        + "<modelVersion>4.0.0</modelVersion>"
-                        + "<groupId>demo</groupId><artifactId>lib</artifactId><version>1.0</version>"
-                        + "</project>").getBytes(StandardCharsets.UTF_8);
+            } else if (path.equals(POM)) {
+                body = pom("lib").getBytes(StandardCharsets.UTF_8);
+            } else if (path.equals("/repo/demo/forbidden/1.0/forbidden-1.0.pom")) {
+                exchange.sendResponseHeaders(403, -1);
+                exchange.close();
+                return;
             } else {
                 exchange.sendResponseHeaders(404, -1);
                 exchange.close();
@@ -193,5 +245,12 @@ class NativeFetchFunctionalTest {
         });
         server.start();
         return server;
+    }
+
+    private static String pom(String artifact) {
+        return "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">"
+                + "<modelVersion>4.0.0</modelVersion>"
+                + "<groupId>demo</groupId><artifactId>" + artifact + "</artifactId><version>1.0</version>"
+                + "</project>";
     }
 }
