@@ -390,7 +390,16 @@ impl Store {
     fn connect(&self, url: &str) -> Result<ureq::Response, Failure> {
         let mut current = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
-            let response = self.agent.get(&current).call().map_err(|e| match e {
+            let mut request = self.agent.request(method, &current);
+            for (name, value) in headers {
+                request = request.set(name, value);
+            }
+            if let Some((name, value)) = auth {
+                if same_origin(url, &current) {
+                    request = request.set(name, value);
+                }
+            }
+            let response = request.call().map_err(|e| match e {
                 ureq::Error::Status(404, _) => Failure::Missing(format!("{url}: HTTP 404")),
                 ureq::Error::Status(code, _) if code < 500 && code != 408 && code != 429 => {
                     Failure::Permanent(format!("{url}: HTTP {code}"))
@@ -398,7 +407,7 @@ impl Store {
                 other => Failure::Transient(other.to_string()),
             })?;
             let status = response.status();
-            if !(300..400).contains(&status) {
+            if !(300..400).contains(&status) || status == 304 {
                 return Ok(response);
             }
             if !matches!(status, 301 | 302 | 303 | 307 | 308) {
