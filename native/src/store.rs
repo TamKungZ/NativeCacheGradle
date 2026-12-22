@@ -12,6 +12,9 @@ use url::Url;
 const ATTEMPTS: u32 = 3;
 const USER_AGENT: &str = "native-cache/0.1";
 const MAX_REDIRECTS: u32 = 5;
+const TOUCH_INTERVAL: Duration = Duration::from_secs(3600);
+const OBJECT_GRACE: Duration = Duration::from_secs(600);
+const TMP_GRACE: Duration = Duration::from_secs(3600);
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Default, Debug)]
@@ -159,6 +162,32 @@ fn one_line(value: &str) -> String {
     value.replace(['\n', '\r'], " ").trim().to_string()
 }
 
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn same_origin(a: &str, b: &str) -> bool {
+    match (Url::parse(a), Url::parse(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
+fn same_validators(a: &Meta, b: &Meta) -> bool {
+    if !a.etag.is_empty() || !b.etag.is_empty() {
+        return a.etag == b.etag;
+    }
+    !a.last_modified.is_empty() && a.last_modified == b.last_modified
+}
+
+fn meta_of(response: &ureq::Response) -> Meta {
+    Meta {
+        etag: one_line(response.header("etag").unwrap_or("")),
+        last_modified: one_line(response.header("last-modified").unwrap_or("")),
+        content_type: one_line(response.header("content-type").unwrap_or("")),
+    }
+}
+
 impl Store {
     pub fn open(root: &Path, concurrency: usize) -> std::io::Result<Store> {
         for dir in ["objects", "index", "tmp"] {
@@ -254,27 +283,58 @@ impl Store {
         })
     }
 
-    fn describe(&self, object: PathBuf, meta: Meta) -> Fetched {
-        let size = fs::metadata(&object).map(|m| m.len()).unwrap_or(0);
-        Fetched { path: object, size, from_cache: true, meta }
+    fn touch(&self, url: &str) {
+        let path = self.index_path(url);
+        let stale = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map_or(false, |age| age > TOUCH_INTERVAL);
+        if stale {
+            if let Ok(file) = fs::OpenOptions::new().write(true).open(&path) {
+                let _ = file.set_modified(SystemTime::now());
+            }
+        }
     }
 
-    fn lookup(&self, url: &str, expected: Option<&str>) -> Result<Option<Fetched>, FetchError> {
-        match expected {
-            Some(hash) => {
-                let object = self.object_path(hash);
-                if !object.is_file() {
-                    return Ok(None);
-                }
-                let meta = match self.read_index(url) {
-                    Some((recorded, meta)) if recorded == hash => meta,
+    fn served(&self, url: &str, hash: &str, meta: Meta, source: Source) -> Fetched {
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        if source == Source::Revalidated {
+            self.revalidated.fetch_add(1, Ordering::Relaxed);
+        }
+        self.touch(url);
+        let object = self.object_path(hash);
+        let size = fs::metadata(&object).map(|m| m.len()).unwrap_or(0);
+        Fetched { path: object, size, source, meta }
+    }
+
+    fn cached_missing(url: &str) -> FetchError {
+        FetchError { missing: true, message: format!("{url}: HTTP 404 (cached)") }
+    }
+
+    fn mark_missing(&self, url: &str) -> Result<(), FetchError> {
+        let entry = Entry { hash: None, meta: Meta::default(), fetched_at: now_secs() };
+        self.write_entry(url, &entry)
+            .map_err(|e| FetchError::failure(format!("{url}: HTTP 404, and recording that in the cache failed: {e}")))
+    }
+
+    pub fn fetch(&self, url: &str, expected: Option<&str>, opts: &Options) -> Result<Fetched, FetchError> {
+        let expected = expected.map(normalize_sha).transpose().map_err(FetchError::failure)?;
+        let _slot = self.acquire(url);
+        let now = now_secs();
+        let entry = self.read_entry(url);
+
+        if let Some(hash) = &expected {
+            if self.object_path(hash).is_file() {
+                let meta = match &entry {
+                    Some(e) if e.hash.as_deref() == Some(hash.as_str()) => e.meta.clone(),
                     _ => {
                         let adopted = Entry { hash: Some(hash.clone()), meta: Meta::default(), fetched_at: now };
                         self.write_entry(url, &adopted).map_err(FetchError::failure)?;
                         Meta::default()
                     }
                 };
-                Ok(Some(self.describe(object, meta)))
+                return Ok(self.served(url, hash, meta, Source::Hit));
             }
             None => Ok(self.read_index(url).and_then(|(hash, meta)| {
                 let object = self.object_path(&hash);
