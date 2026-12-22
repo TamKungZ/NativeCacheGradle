@@ -7,6 +7,10 @@ edition = "2021"
 name = "native_cache"
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "native-cache"
+path = "src/main.rs"
+
 [dependencies]
 sha2 = "0.10"
 ureq = "2"
