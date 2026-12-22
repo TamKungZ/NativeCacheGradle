@@ -1,8 +1,10 @@
 package dev.tamkungz.nativecache;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Collections;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
+import org.gradle.api.GradleException;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.logging.Logging;
 import org.gradle.api.provider.Property;
@@ -14,54 +16,67 @@ public abstract class NativeEngine implements BuildService<NativeEngine.Params>,
         Property<String> getCacheDir();
 
         Property<Integer> getConcurrency();
+
+        Property<Integer> getMutableTtlHours();
+
+        Property<Integer> getMissingTtlMinutes();
+
+        Property<Integer> getRetentionDays();
+
+        Property<Integer> getMaxSizeMb();
+
+        Property<Boolean> getOffline();
+
+        Property<Boolean> getRefresh();
     }
 
     private static final Logger LOGGER = Logging.getLogger(NativeEngine.class);
-    private static final int MAX_CONSECUTIVE_FAILURES = 3;
+    private static final long PRUNE_INTERVAL_MILLIS = TimeUnit.HOURS.toMillis(24);
 
     private final Object lock = new Object();
-    private final AtomicInteger consecutiveFailures = new AtomicInteger();
+    private volatile CachePolicy policy;
     private boolean initialised;
+    private boolean closed;
     private NativeSession session;
+    private GradleException startFailure;
 
-    NativeSession.Outcome fetch(String url) {
-        NativeSession active = session();
-        if (active == null || consecutiveFailures.get() >= MAX_CONSECUTIVE_FAILURES) {
-            return null;
+    CachePolicy policy() {
+        CachePolicy current = policy;
+        if (current == null) {
+            Params p = getParameters();
+            current = new CachePolicy(
+                    TimeUnit.HOURS.toSeconds(p.getMutableTtlHours().get()),
+                    TimeUnit.MINUTES.toSeconds(p.getMissingTtlMinutes().get()),
+                    p.getOffline().get(),
+                    p.getRefresh().get());
+            policy = current;
         }
-        try {
-            NativeSession.Outcome outcome = active.fetchMany(Collections.singletonList(new NativeSession.Request(url, null))).get(0);
-            if (outcome.kind == NativeSession.Kind.FAILED && !outcome.message.contains(": HTTP ")) {
-                trip(outcome.message);
-            } else {
-                consecutiveFailures.set(0);
-            }
-            return outcome;
-        } catch (RuntimeException e) {
-            trip(e.toString());
-            return null;
-        }
+        return current;
     }
 
-    private void trip(String reason) {
-        int count = consecutiveFailures.incrementAndGet();
-        LOGGER.debug("native cache failure {} of {}: {}", count, MAX_CONSECUTIVE_FAILURES, reason);
-        if (count == MAX_CONSECUTIVE_FAILURES) {
-            LOGGER.warn("native cache disabled for this build after repeated failures, falling back to Gradle's own downloads. Last error: {}", reason);
-        }
+    NativeSession.Outcome fetch(NativeSession.Request request) {
+        return session().fetchMany(Collections.singletonList(request)).get(0);
     }
 
     private NativeSession session() {
         synchronized (lock) {
+            if (closed) {
+                throw new GradleException("native-cache: a request arrived after the build finished and the native engine was shut down");
+            }
             if (!initialised) {
                 initialised = true;
                 try {
                     File root = new File(getParameters().getCacheDir().get());
                     NativeCacheLibrary library = NativeLoader.load(root);
                     session = new NativeSession(library, root, getParameters().getConcurrency().get());
+                } catch (GradleException e) {
+                    startFailure = e;
                 } catch (RuntimeException | LinkageError e) {
-                    LOGGER.warn("native cache unavailable, falling back to Gradle's own downloads: {}", e.toString());
+                    startFailure = new GradleException("native-cache: cannot start the native engine: " + e, e);
                 }
+            }
+            if (startFailure != null) {
+                throw startFailure;
             }
             return session;
         }
@@ -70,12 +85,14 @@ public abstract class NativeEngine implements BuildService<NativeEngine.Params>,
     @Override
     public void close() {
         synchronized (lock) {
+            closed = true;
             if (session == null) {
                 return;
             }
             NativeSession.Stats stats = session.stats();
             if (stats.hits + stats.misses > 0) {
-                LOGGER.lifecycle("native cache: {} served locally, {} downloaded ({} bytes)", stats.hits, stats.misses, stats.bytes);
+                LOGGER.lifecycle("native cache: {} served locally ({} revalidated), {} downloaded ({} bytes)",
+                        stats.hits, stats.revalidated, stats.misses, stats.bytes);
             }
             session.close();
             session = null;
