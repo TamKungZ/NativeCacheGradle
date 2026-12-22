@@ -154,6 +154,70 @@ class NativeFetchFunctionalTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void aProxyIsRejectedInsteadOfIgnored(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "");
+
+            BuildResult result = runner(installation, "proxy").withArguments("printClasspath", "-Dhttp.proxyHost=proxy.invalid", "--stacktrace").buildAndFail();
+            assertTrue(result.getOutput().contains("HTTP proxy is configured"), result.getOutput());
+            assertTrue(result.getOutput().contains("no fallback") || result.getOutput().contains("There is no fallback"), result.getOutput());
+            assertTrue(served.isEmpty(), "no request should have been made: " + served);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void aBrokenNativeLibraryIsReportedNotSkipped(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "");
+
+            BuildResult result = runner(installation, "broken").withArguments("printClasspath", "-Dnativecache.lib=" + projectDir.resolve("missing.so"), "--stacktrace").buildAndFail();
+            assertTrue(result.getOutput().contains("native-cache: cannot start the native engine"), result.getOutput());
+            assertTrue(served.isEmpty(), "Gradle must not have downloaded anything itself: " + served);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void theRemovedHybridModeIsRejectedWithAnExplanation(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "mode = 'hybrid'");
+
+            BuildResult result = runner(installation, "mode").withArguments("printClasspath", "--stacktrace").buildAndFail();
+            assertTrue(result.getOutput().contains("single mode"), result.getOutput());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void aMistypedHashIsNotSilentlyIgnored(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            writeFetchBuild("'http://127.0.0.1:" + server.getAddress().getPort() + "/a.jar#abc123'");
+
+            BuildResult result = runner(installation, "typo").withArguments("nativeFetch", "--stacktrace").buildAndFail();
+            assertTrue(result.getOutput().contains("64 character sha256"), result.getOutput());
+            assertTrue(served.isEmpty(), "nothing should have been downloaded: " + served);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static int[] stats(BuildResult result) {
         Matcher matcher = STATS.matcher(result.getOutput());
         assertTrue(matcher.find(), result.getOutput());
