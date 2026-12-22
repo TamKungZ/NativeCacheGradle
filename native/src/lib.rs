@@ -119,8 +119,10 @@ pub unsafe extern "C" fn nc_fetch_many(handle: *const Store, requests: *const c_
             })
             .collect();
         into_c_string(lines.join("\n"))
-    }))
-    .unwrap_or(null_mut())
+    })) {
+        Ok(response) => response,
+        Err(payload) => into_c_string(format!("panic\t{}", single_line(&panic_message(payload.as_ref())))),
+    }
 }
 
 #[no_mangle]
