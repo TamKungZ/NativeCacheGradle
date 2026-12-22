@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,9 +14,26 @@ const USER_AGENT: &str = "native-cache/0.1";
 const MAX_REDIRECTS: u32 = 5;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Default, Debug)]
+pub struct Options {
+    pub head: bool,
+    pub revalidate: bool,
+    pub offline: bool,
+    pub max_age: Option<u64>,
+    pub missing_ttl: u64,
+    pub auth: Option<(String, String)>,
+}
+
 pub struct Request {
     pub url: String,
     pub sha256: Option<String>,
+    pub options: Options,
+}
+
+impl Request {
+    pub fn get(url: impl Into<String>) -> Request {
+        Request { url: url.into(), sha256: None, options: Options::default() }
+    }
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -26,11 +43,30 @@ pub struct Meta {
     pub content_type: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    Hit,
+    Revalidated,
+    Downloaded,
+    Head,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Hit => "hit",
+            Source::Revalidated => "revalidated",
+            Source::Downloaded => "downloaded",
+            Source::Head => "head",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Fetched {
     pub path: PathBuf,
     pub size: u64,
-    pub from_cache: bool,
+    pub source: Source,
     pub meta: Meta,
 }
 
