@@ -44,9 +44,45 @@ fn single_line(message: &str) -> String {
     message.replace(['\t', '\n', '\r'], " ")
 }
 
+fn number(name: &str, value: &str) -> Result<Option<u64>, String> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value.parse().map(Some).map_err(|_| format!("invalid {name} '{value}' in the request"))
+}
+
+fn parse_request(line: &str) -> Result<Request, String> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let field = |i: usize| fields.get(i).copied().unwrap_or("");
+    let flags = field(3);
+    if let Some(unknown) = flags.chars().find(|c| !matches!(c, 'r' | 'o')) {
+        return Err(format!("unknown flag '{unknown}' in the request for {}", field(0)));
+    }
+    if !matches!(field(2), "" | "head") {
+        return Err(format!("unknown operation '{}' in the request for {}", field(2), field(0)));
+    }
+    let auth = match (field(6).is_empty(), field(7).is_empty()) {
+        (true, true) => None,
+        (false, false) => Some((field(6).to_string(), field(7).to_string())),
+        _ => return Err(format!("the request for {} has a header name or a header value, but not both", field(0))),
+    };
+    Ok(Request {
+        url: field(0).to_string(),
+        sha256: (!field(1).is_empty()).then(|| field(1).to_string()),
+        options: Options {
+            head: field(2) == "head",
+            revalidate: flags.contains('r'),
+            offline: flags.contains('o'),
+            max_age: number("max age", field(4))?,
+            missing_ttl: number("missing ttl", field(5))?.unwrap_or(0),
+            auth,
+        },
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nc_open(root: *const c_char, concurrency: u32) -> *mut Store {
-    catch_unwind(AssertUnwindSafe(|| {
+    match catch_unwind(AssertUnwindSafe(|| {
         let Some(root) = read_str(root) else {
             set_error("the cache directory is not valid UTF-8 text");
             return null_mut();
@@ -86,36 +122,38 @@ pub unsafe extern "C" fn nc_close(handle: *mut Store) {
 
 #[no_mangle]
 pub unsafe extern "C" fn nc_fetch_many(handle: *const Store, requests: *const c_char) -> *mut c_char {
-    catch_unwind(AssertUnwindSafe(|| {
+    match catch_unwind(AssertUnwindSafe(|| {
         let (Some(store), Some(text)) = (handle.as_ref(), read_str(requests)) else {
             return null_mut();
         };
-        let parsed: Vec<Request> = text
+        let parsed: Vec<Result<Request, String>> = text
             .lines()
             .filter(|line| !line.is_empty())
-            .map(|line| {
-                let (url, sha) = line.split_once('\t').unwrap_or((line, ""));
-                Request {
-                    url: url.to_string(),
-                    sha256: (!sha.is_empty()).then(|| sha.to_string()),
-                }
-            })
+            .map(parse_request)
             .collect();
-        let lines: Vec<String> = store
-            .fetch_many(&parsed)
-            .into_iter()
-            .map(|outcome| match outcome {
-                Ok(f) => format!(
-                    "ok\t{}\t{}\t{}\t{}\t{}\t{}",
-                    single_line(&f.path.display().to_string()),
-                    f.size,
-                    u8::from(f.from_cache),
-                    single_line(&f.meta.etag),
-                    single_line(&f.meta.last_modified),
-                    single_line(&f.meta.content_type)
-                ),
-                Err(e) if e.missing => format!("miss\t{}", single_line(&e.message)),
-                Err(e) => format!("err\t{}", single_line(&e.message)),
+        let valid: Vec<Request> = parsed.iter().filter_map(|r| r.as_ref().ok()).map(|r| Request {
+            url: r.url.clone(),
+            sha256: r.sha256.clone(),
+            options: r.options.clone(),
+        }).collect();
+        let mut fetched = store.fetch_many(&valid).into_iter();
+        let lines: Vec<String> = parsed
+            .iter()
+            .map(|request| match request {
+                Err(message) => format!("err\t{}", single_line(message)),
+                Ok(_) => match fetched.next().expect("one result per valid request") {
+                    Ok(f) => format!(
+                        "ok\t{}\t{}\t{}\t{}\t{}\t{}",
+                        single_line(&f.path.display().to_string()),
+                        f.size,
+                        f.source.as_str(),
+                        single_line(&f.meta.etag),
+                        single_line(&f.meta.last_modified),
+                        single_line(&f.meta.content_type)
+                    ),
+                    Err(e) if e.missing => format!("miss\t{}", single_line(&e.message)),
+                    Err(e) => format!("err\t{}", single_line(&e.message)),
+                },
             })
             .collect();
         into_c_string(lines.join("\n"))
@@ -130,7 +168,7 @@ pub unsafe extern "C" fn nc_stats(handle: *const Store) -> *mut c_char {
     match handle.as_ref() {
         Some(store) => {
             let s = store.stats();
-            into_c_string(format!("{}\t{}\t{}", s.hits, s.misses, s.bytes))
+            into_c_string(format!("{}\t{}\t{}\t{}", s.hits, s.misses, s.bytes, s.revalidated))
         }
         None => null_mut(),
     }
