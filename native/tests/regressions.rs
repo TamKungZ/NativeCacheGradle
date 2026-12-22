@@ -72,3 +72,19 @@ fn a_protocol_relative_redirect_goes_to_the_named_host() {
     let got = store.fetch(&format!("{base}/a.jar"), None, &Options::default()).unwrap();
     assert_eq!(std::fs::read_to_string(got.path).unwrap(), "from the mirror");
 }
+
+#[test]
+fn a_truncated_download_is_never_cached() {
+    let base = serve(|_, _, _| "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort".to_string());
+    let store = Store::open(&temp_root("truncated"), 1).unwrap();
+    assert!(store.fetch(&format!("{base}/a.jar"), None, &Options::default()).is_err());
+    assert_eq!(store.usage().objects, 0);
+}
+
+#[test]
+fn an_unasked_304_is_an_error_not_a_panic() {
+    let base = serve(|_, _, _| "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".to_string());
+    let store = Store::open(&temp_root("304"), 1).unwrap();
+    let error = store.fetch(&format!("{base}/a.jar"), None, &Options::default()).unwrap_err();
+    assert!(error.message.contains("304"), "{}", error.message);
+}
