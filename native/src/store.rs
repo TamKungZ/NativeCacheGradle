@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use url::Url;
 
 const ATTEMPTS: u32 = 3;
 const USER_AGENT: &str = "native-cache/0.1";
@@ -267,22 +268,15 @@ impl Store {
     }
 
     fn redirect_target(current: &str, location: &str) -> Result<String, String> {
-        let target = if location.starts_with("http://") || location.starts_with("https://") {
-            location.to_string()
-        } else if location.starts_with('/') {
-            let after_scheme = current.find("://").map(|i| i + 3).unwrap_or(0);
-            let origin_end = current[after_scheme..]
-                .find('/')
-                .map(|i| i + after_scheme)
-                .unwrap_or(current.len());
-            format!("{}{}", &current[..origin_end], location)
-        } else {
-            return Err(format!("{current}: unsupported redirect to {location}"));
-        };
-        if current.starts_with("https://") && target.starts_with("http://") {
-            return Err(format!("{current}: redirect from https to http refused"));
+        let base = Url::parse(current).map_err(|e| format!("{current}: invalid URL: {e}"))?;
+        let target = base.join(location).map_err(|e| format!("{current}: invalid redirect to {location}: {e}"))?;
+        match target.scheme() {
+            "https" => {}
+            "http" if base.scheme() == "http" => {}
+            "http" => return Err(format!("{current}: redirect from https to http refused")),
+            _ => return Err(format!("{current}: unsupported redirect to {location}")),
         }
-        Ok(target)
+        Ok(target.into())
     }
 
     fn download(&self, url: &str, expected: Option<&str>) -> Result<Fetched, Failure> {
