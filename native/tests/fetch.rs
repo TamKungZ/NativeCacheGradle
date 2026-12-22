@@ -325,3 +325,40 @@ fn missing_results_are_cached_for_the_configured_time() {
     assert!(store.fetch(&url, None, &plain()).unwrap_err().missing);
     assert_eq!(s.count.load(Ordering::SeqCst), 3);
 }
+
+#[test]
+fn offline_serves_cache_and_never_touches_the_network() {
+    let s = serve();
+    let store = Store::open(&temp_root("offline"), 2).unwrap();
+    let cached = format!("{}/meta.jar", s.base);
+    store.fetch(&cached, None, &plain()).unwrap();
+    store.fetch(&format!("{}/missing", s.base), None, &plain()).unwrap_err();
+    let before = s.count.load(Ordering::SeqCst);
+    let offline = Options { offline: true, max_age: Some(0), revalidate: true, ..plain() };
+    assert_eq!(store.fetch(&cached, None, &offline).unwrap().source, Source::Hit);
+    assert!(store.fetch(&format!("{}/missing", s.base), None, &offline).unwrap_err().missing);
+    let unknown = store.fetch(&format!("{}/never.jar", s.base), None, &offline).unwrap_err();
+    assert!(!unknown.missing);
+    assert!(unknown.message.contains("offline"));
+    assert_eq!(s.count.load(Ordering::SeqCst), before);
+}
+
+#[test]
+fn credentials_go_to_the_origin_only() {
+    let other = serve();
+    let s = serve_with(Some(other.base.clone()));
+    let store = Store::open(&temp_root("auth"), 2).unwrap();
+    let auth = Some(("Authorization".to_string(), "Basic dXNlcjpwdw==".to_string()));
+    let options = Options { auth, ..plain() };
+
+    store.fetch(&format!("{}/a.jar", s.base), None, &options).unwrap();
+    assert_eq!(s.log.lock().unwrap()[0], "GET /a.jar auth=Basic dXNlcjpwdw==");
+
+    store.fetch(&format!("{}/same-origin", s.base), None, &options).unwrap();
+    assert!(s.log.lock().unwrap().iter().any(|l| l == "GET /a.jar auth=Basic dXNlcjpwdw=="));
+
+    store.fetch(&format!("{}/cross-origin", s.base), None, &options).unwrap();
+    let leaked = other.log.lock().unwrap().iter().any(|l| l.contains("Basic"));
+    assert!(!leaked, "credentials were forwarded to another origin");
+    assert_eq!(other.log.lock().unwrap().len(), 1);
+}
