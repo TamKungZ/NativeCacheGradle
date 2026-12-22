@@ -6,13 +6,9 @@ import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.initialization.Settings;
 import org.gradle.api.invocation.Gradle;
-import org.gradle.api.logging.Logger;
-import org.gradle.api.logging.Logging;
 import org.gradle.api.provider.Provider;
 
 public class NativeCachePlugin implements Plugin<Object> {
-    private static final Logger LOGGER = Logging.getLogger(NativeCachePlugin.class);
-
     @Override
     public void apply(Object target) {
         if (target instanceof Settings) {
@@ -53,9 +49,10 @@ public class NativeCachePlugin implements Plugin<Object> {
         if (!extension.isEnabled() || Boolean.getBoolean("nativecache.disable")) {
             return;
         }
-        if (TransportHook.proxyConfigured()) {
-            LOGGER.info("native cache: an HTTP proxy is configured, leaving Gradle's own downloads in place");
-            return;
+        String proxy = TransportHook.proxySetting();
+        if (proxy != null) {
+            throw new GradleException("native-cache: an HTTP proxy is configured (" + proxy + ") and the native engine cannot use proxies. "
+                    + "There is no fallback to Gradle's own downloads. Remove the proxy settings or set nativeCache { enabled = false }.");
         }
         File configured = extension.getCacheDir();
         String cacheDir = (configured.isAbsolute() ? configured : new File(baseDir, configured.getPath())).getAbsolutePath();
