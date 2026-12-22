@@ -32,12 +32,12 @@ final class NativeLoader {
         String resource = "/native/" + platform() + "/" + libraryFileName();
         try (InputStream in = NativeLoader.class.getResourceAsStream(resource)) {
             if (in == null) {
-                throw new GradleException("No bundled native library for " + platform()
+                throw new GradleException("native-cache: no bundled native library for " + platform()
                         + ". Build the plugin on this platform or set -D" + OVERRIDE_PROPERTY + "=<path>.");
             }
             File staging = new File(cacheRoot, "lib/staging");
             if (!staging.isDirectory() && !staging.mkdirs()) {
-                throw new GradleException("Cannot create " + staging);
+                throw new GradleException("native-cache: cannot create " + staging);
             }
             File tmp = new File(staging, UUID.randomUUID() + ".tmp");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -50,12 +50,19 @@ final class NativeLoader {
                 return target;
             }
             if (!target.getParentFile().isDirectory() && !target.getParentFile().mkdirs()) {
-                throw new GradleException("Cannot create " + target.getParentFile());
+                throw new GradleException("native-cache: cannot create " + target.getParentFile());
             }
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                if (!target.isFile()) {
+                    throw e;
+                }
+                Files.delete(tmp.toPath());
+            }
             return target;
         } catch (IOException | NoSuchAlgorithmException e) {
-            throw new GradleException("Cannot extract native library", e);
+            throw new GradleException("native-cache: cannot extract the native library: " + e, e);
         }
     }
 
