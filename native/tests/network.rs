@@ -62,3 +62,16 @@ fn hosts_excluded_from_the_proxy_are_reached_directly() {
     assert!(direct.try_recv().is_ok());
     assert!(proxied.try_recv().is_err());
 }
+
+#[test]
+fn https_is_tunnelled_through_the_proxy_with_its_credentials() {
+    let (address, requests) = proxy();
+    let network = Network::parse(&format!("https\tuser:pw@{address}\n")).unwrap();
+    let store = Store::open_with(&temp_root("tunnel"), 1, &network).unwrap();
+    thread::spawn(move || {
+        let _ = store.fetch("https://repo.invalid/a.jar", None, &Options::default());
+    });
+    let head = requests.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    assert!(head.starts_with("CONNECT repo.invalid:443"), "{head}");
+    assert!(head.contains("dXNlcjpwdw=="), "proxy credentials are missing:\n{head}");
+}
