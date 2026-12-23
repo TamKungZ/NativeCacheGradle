@@ -123,3 +123,18 @@ fn two_stores_on_one_directory_do_not_share_temporary_files() {
         scope.spawn(|| fetch(&two, "right"));
     });
 }
+
+#[test]
+fn a_file_put_under_a_key_is_found_again_and_shares_its_content() {
+    let root = temp_root("put");
+    let store = Store::open(&root, 1).unwrap();
+    assert!(store.lookup("build-cache:missing").is_none());
+    for key in ["build-cache:one", "build-cache:two"] {
+        let source = root.join("tmp").join("incoming");
+        std::fs::write(&source, "output").unwrap();
+        store.put(key, &source).unwrap();
+        assert!(!source.exists());
+    }
+    assert_eq!(std::fs::read_to_string(store.lookup("build-cache:one").unwrap()).unwrap(), "output");
+    assert_eq!(store.usage().objects, 1);
+}
