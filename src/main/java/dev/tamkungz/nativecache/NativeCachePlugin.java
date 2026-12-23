@@ -26,7 +26,10 @@ public class NativeCachePlugin implements Plugin<Object> {
 
     private void applyToSettings(Settings settings) {
         NativeCacheExtension extension = settings.getExtensions().create("nativeCache", NativeCacheExtension.class);
-        settings.getGradle().settingsEvaluated(evaluated -> install(evaluated.getGradle(), extension, evaluated.getSettingsDir()));
+        settings.getGradle().settingsEvaluated(evaluated -> {
+            install(evaluated.getGradle(), extension, evaluated.getSettingsDir());
+            useAsBuildCache(evaluated, extension);
+        });
         settings.getGradle().rootProject(root -> registerTasks(root, extension));
     }
 
@@ -34,6 +37,28 @@ public class NativeCachePlugin implements Plugin<Object> {
         NativeCacheExtension extension = project.getExtensions().create("nativeCache", NativeCacheExtension.class);
         registerTasks(project, extension);
         project.afterEvaluate(evaluated -> install(evaluated.getGradle(), extension, evaluated.getProjectDir()));
+    }
+
+    private static void useAsBuildCache(Settings settings, NativeCacheExtension extension) {
+        StartParameter start = settings.getGradle().getStartParameter();
+        BuildCacheConfiguration buildCache = settings.getBuildCache();
+        if (!extension.isEnabled() || !extension.isBuildCache() || Boolean.getBoolean("nativecache.disable")
+                || !start.isBuildCacheEnabled() || start.isOffline() || settings.getGradle().getParent() != null
+                || buildCache.getRemote() != null || !buildCache.getLocal().isEnabled()) {
+            return;
+        }
+        String cacheDir = resolve(extension, settings.getSettingsDir());
+        buildCache.registerBuildCacheService(NativeBuildCache.class, NativeBuildCacheServiceFactory.class);
+        buildCache.getLocal().setEnabled(false);
+        buildCache.remote(NativeBuildCache.class, cache -> {
+            cache.setPush(true);
+            cache.setCacheDir(cacheDir);
+        });
+    }
+
+    private static String resolve(NativeCacheExtension extension, File baseDir) {
+        File configured = extension.getCacheDir();
+        return (configured.isAbsolute() ? configured : new File(baseDir, configured.getPath())).getAbsolutePath();
     }
 
     private static void registerTasks(Project project, NativeCacheExtension extension) {
