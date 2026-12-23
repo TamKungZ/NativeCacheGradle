@@ -2,10 +2,13 @@ package dev.tamkungz.nativecache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.File;
 import java.io.IOException;
+import java.util.Properties;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -156,19 +159,51 @@ class NativeFetchFunctionalTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("gradleVersions")
-    void aProxyIsRejectedInsteadOfIgnored(String name, File installation) throws Exception {
+    void downloadsGoThroughTheConfiguredProxy(String name, File installation) throws Exception {
         Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
-        HttpServer server = start(served);
+        HttpServer proxy = start(served);
         try {
-            writeResolveBuild(server.getAddress().getPort(), "demo:lib:1.0", "");
+            writeResolveBuild(1, "demo:lib:1.0", "");
+            String build = new String(Files.readAllBytes(projectDir.resolve("build.gradle")), StandardCharsets.UTF_8);
+            write("build.gradle", build.replace("127.0.0.1:1/", "repo.invalid/"));
 
-            BuildResult result = runner(installation, "proxy").withArguments("printClasspath", "-Dhttp.proxyHost=proxy.invalid", "--stacktrace").buildAndFail();
-            assertTrue(result.getOutput().contains("HTTP proxy is configured"), result.getOutput());
-            assertTrue(result.getOutput().contains("no fallback") || result.getOutput().contains("There is no fallback"), result.getOutput());
-            assertTrue(served.isEmpty(), "no request should have been made: " + served);
+            BuildResult result = runner(installation, "proxy").withArguments("printClasspath",
+                    "-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=" + proxy.getAddress().getPort(), "--stacktrace").build();
+            assertTrue(result.getOutput().contains("lib-1.0.jar"), result.getOutput());
         } finally {
-            server.stop(0);
+            proxy.stop(0);
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void taskOutputsComeBackFromTheNativeStore(String name, File installation) throws Exception {
+        write("settings.gradle", "plugins { id 'dev.tamkungz.nativecache' }\nrootProject.name = 'sample'\n"
+                + "nativeCache { cacheDir = 'nc' }\n");
+        write("build.gradle", "plugins { id 'java' }\n");
+        write("src/main/java/A.java", "public class A {}\n");
+        String[] arguments = {"clean", "compileJava", "--build-cache", "--configuration-cache", "--stacktrace"};
+
+        BuildResult first = runner(installation, "outputs").withArguments(arguments).build();
+        assertTrue(first.getOutput().contains("0 task outputs restored, 1 stored"), first.getOutput());
+        BuildResult second = runner(installation, "outputs").withArguments(arguments).build();
+        assertTrue(second.getOutput().contains(":compileJava FROM-CACHE"), second.getOutput());
+        assertTrue(second.getOutput().contains("1 task outputs restored, 0 stored"), second.getOutput());
+    }
+
+    private static long objectCount(Path objects) throws IOException {
+        try (Stream<Path> files = Files.walk(objects)) {
+            return files.filter(Files::isRegularFile).count();
+        }
+    }
+
+    private String pluginClasspath() throws IOException {
+        Properties metadata = new Properties();
+        try (InputStream in = getClass().getResourceAsStream("/plugin-under-test-metadata.properties")) {
+            metadata.load(in);
+        }
+        return "'" + metadata.getProperty("implementation-classpath").replace("\\", "/")
+                .replace(File.pathSeparator, "', '") + "'";
     }
 
     @ParameterizedTest(name = "{0}")
@@ -255,12 +290,19 @@ class NativeFetchFunctionalTest {
     }
 
     private GradleRunner runner(File installation, String gradleHome) throws IOException {
-        Path home = Files.createDirectories(gradleHomes.resolve(gradleHome));
+        Path home = daemonHome(gradleHome);
         GradleRunner runner = GradleRunner.create()
                 .withProjectDir(projectDir.toFile())
                 .withTestKitDir(home.toFile())
                 .withPluginClasspath();
         return installation == null ? runner : runner.withGradleInstallation(installation);
+    }
+
+    private Path daemonHome(String name) throws IOException {
+        Path home = Files.createDirectories(gradleHomes.resolve(name));
+        Files.write(home.resolve("gradle.properties"),
+                "org.gradle.jvmargs=-Xmx384m\norg.gradle.daemon.idletimeout=5000\n".getBytes(StandardCharsets.UTF_8));
+        return home;
     }
 
     private void writeFetchBuild(String artifact) throws IOException {
@@ -302,6 +344,7 @@ class NativeFetchFunctionalTest {
     }
 
     private void write(String file, String content) throws IOException {
+        Files.createDirectories(projectDir.resolve(file).getParent());
         Files.write(projectDir.resolve(file), content.getBytes(StandardCharsets.UTF_8));
     }
 
