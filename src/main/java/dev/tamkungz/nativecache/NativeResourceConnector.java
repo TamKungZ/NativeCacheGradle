@@ -30,7 +30,7 @@ final class NativeResourceConnector implements ExternalResourceConnector {
         String lower = message.toLowerCase(Locale.ROOT);
         String hint = "";
         if (lower.contains("certificate") || lower.contains("unknownissuer") || lower.contains("tls")) {
-            hint = " (the native engine verifies HTTPS with its own bundled CA list and does not use the JVM trust store)";
+            hint = " (the native engine trusts the certificates of the JVM that runs Gradle, see javax.net.ssl.trustStore)";
         }
         return "native-cache: " + message + hint;
     }
