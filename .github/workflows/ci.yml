@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, platform: linux-x86_64 }
+          - { runner: ubuntu-22.04-arm, platform: linux-aarch64 }
+          - { runner: windows-latest, platform: windows-x86_64 }
+          - { runner: macos-latest, platform: macos-aarch64 }
+          - { runner: macos-15-intel, platform: macos-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.8
+      - run: cargo test --manifest-path native/Cargo.toml
+      - name: Fetch the Gradle versions under test
+        run: |
+          mkdir -p "$RUNNER_TEMP/gradle"
+          cd "$RUNNER_TEMP/gradle"
+          for version in 7.6.6 8.14.8 9.9.3; do
+            curl -sSfLO "https://services.gradle.org/distributions/gradle-$version-bin.zip"
+            unzip -q "gradle-$version-bin.zip"
+          done
+      - name: Test the plugin
+        run: |
+          root="$RUNNER_TEMP/gradle"
+          separator=':'
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -m "$root")"
+            separator=';'
+          fi
+          gradle test "-PgradleInstallations=$root/gradle-7.6.6$separator$root/gradle-8.14.8$separator$root/gradle-9.9.3"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.platform }}
+          path: native/target/release/*native_cache.*
+          if-no-files-found: error
+
+  package:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.8
+      - uses: actions/download-artifact@v4
+        with:
+          path: natives
+          pattern: native-*
+      - name: Build one jar for every platform
+        run: |
+          for directory in natives/native-*; do
+            platform="${directory#natives/native-}"
+            mkdir -p "libraries/$platform"
+            find "$directory" -type f \( -name '*.so' -o -name '*.dylib' -o -name '*.dll' \) -exec cp {} "libraries/$platform/" \;
+          done
+          gradle jar "-PprebuiltNatives=$PWD/libraries"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-jar
+          path: build/libs/*.jar
