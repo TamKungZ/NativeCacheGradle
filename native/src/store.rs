@@ -8,6 +8,7 @@ use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
+use crate::network::{Agents, Network};
 
 const ATTEMPTS: u32 = 3;
 const USER_AGENT: &str = "native-cache/0.1";
@@ -127,7 +128,7 @@ struct Entry {
 pub struct Store {
     root: PathBuf,
     concurrency: usize,
-    agent: ureq::Agent,
+    agents: Agents,
     hits: AtomicU64,
     misses: AtomicU64,
     bytes: AtomicU64,
@@ -198,19 +199,18 @@ fn meta_of(response: &ureq::Response) -> Meta {
 
 impl Store {
     pub fn open(root: &Path, concurrency: usize) -> std::io::Result<Store> {
+        Self::open_with(root, concurrency, &Network::default())
+    }
+
+    pub fn open_with(root: &Path, concurrency: usize, network: &Network) -> std::io::Result<Store> {
         for dir in ["objects", "index", "tmp"] {
             fs::create_dir_all(root.join(dir))?;
         }
-        let agent = ureq::AgentBuilder::new()
-            .user_agent(USER_AGENT)
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(15))
-            .timeout_read(Duration::from_secs(60))
-            .build();
+        let agents = Agents::new(network, USER_AGENT).map_err(std::io::Error::other)?;
         Ok(Store {
             root: root.to_path_buf(),
             concurrency: concurrency.max(1),
-            agent,
+            agents,
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
@@ -458,7 +458,7 @@ impl Store {
     fn connect(&self, method: &str, url: &str, headers: &[(&str, &str)], auth: Option<&(String, String)>) -> Result<ureq::Response, Failure> {
         let mut current = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
-            let mut request = self.agent.request(method, &current);
+            let mut request = self.agents.request(method, &current);
             for (name, value) in headers {
                 request = request.set(name, value);
             }
