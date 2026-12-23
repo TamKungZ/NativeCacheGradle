@@ -4,13 +4,15 @@ import java.io.File;
 import java.util.Locale;
 
 public class NativeCacheExtension {
-    private File cacheDir = new File(System.getProperty("user.home"), ".native-cache");
+    private File cacheDir = new File(System.getProperty("nativecache.cacheDir",
+            new File(System.getProperty("user.home"), ".native-cache").getPath()));
     private int concurrency = 8;
     private boolean enabled = true;
-    private int mutableTtlHours = 24;
-    private int missingTtlMinutes = 60;
-    private int retentionDays = 90;
-    private int maxSizeMb = 0;
+    private int mutableTtlHours = Integer.getInteger("nativecache.mutableTtlHours", 24);
+    private int missingTtlMinutes = Integer.getInteger("nativecache.missingTtlMinutes", 60);
+    private int retentionDays = Integer.getInteger("nativecache.retentionDays", 90);
+    private boolean buildCache = !"false".equalsIgnoreCase(System.getProperty("nativecache.buildCache"));
+    private int maxSizeMb = Integer.getInteger("nativecache.maxSizeMb", 0);
     private boolean offline = false;
 
     public File getCacheDir() {
@@ -91,5 +93,13 @@ public class NativeCacheExtension {
 
     public void setOffline(boolean offline) {
         this.offline = offline;
+    }
+
+    public boolean isBuildCache() {
+        return buildCache;
+    }
+
+    public void setBuildCache(boolean buildCache) {
+        this.buildCache = buildCache;
     }
 }
