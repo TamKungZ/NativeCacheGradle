@@ -75,3 +75,13 @@ fn https_is_tunnelled_through_the_proxy_with_its_credentials() {
     assert!(head.starts_with("CONNECT repo.invalid:443"), "{head}");
     assert!(head.contains("dXNlcjpwdw=="), "proxy credentials are missing:\n{head}");
 }
+
+#[test]
+fn a_proxy_password_may_contain_an_at_sign() {
+    let (address, requests) = proxy();
+    let network = Network::parse(&format!("http\tuser:p@ss@{address}\n")).unwrap();
+    let store = Store::open_with(&temp_root("at"), 1, &network).unwrap();
+    store.fetch("http://repo.invalid/a.jar", None, &Options::default()).unwrap();
+    let head = requests.recv().unwrap();
+    assert!(head.contains("dXNlcjpwQHNz"), "{head}");
+}
