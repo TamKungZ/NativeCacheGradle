@@ -361,7 +361,7 @@ impl Store {
         let entry = self.read_entry(url);
 
         if let Some(hash) = &expected {
-            if self.object_path(hash).is_file() {
+            if Self::intact(&self.object_path(hash), hash) {
                 let meta = match &entry {
                     Some(e) if e.hash.as_deref() == Some(hash.as_str()) => e.meta.clone(),
                     _ => {
@@ -567,14 +567,7 @@ impl Store {
         if let Some(parent) = object.parent() {
             fs::create_dir_all(parent).map_err(|e| Failure::Transient(e.to_string()))?;
         }
-        if object.is_file() {
-            let _ = fs::remove_file(&tmp);
-        } else if let Err(e) = fs::rename(&tmp, &object) {
-            let _ = fs::remove_file(&tmp);
-            if !object.is_file() {
-                return Err(Failure::Transient(e.to_string()));
-            }
-        }
+        Self::place(&tmp, &object, &hash).map_err(|e| Failure::Transient(e.to_string()))?;
 
         self.bytes.fetch_add(size, Ordering::Relaxed);
         let entry = Entry { hash: Some(hash), meta: meta.clone(), fetched_at: now_secs() };
