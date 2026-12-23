@@ -390,7 +390,7 @@ impl Store {
                         return Ok(self.served(url, h, e.meta.clone(), Source::Hit));
                     }
                 }
-                None if !opts.revalidate && age < opts.missing_ttl => return Err(Self::cached_missing(url)),
+                None if !opts.revalidate && opts.auth.is_none() && age < opts.missing_ttl => return Err(Self::cached_missing(url)),
                 _ => {}
             }
         }
