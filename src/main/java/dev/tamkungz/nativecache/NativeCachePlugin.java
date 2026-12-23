@@ -19,9 +19,17 @@ public class NativeCachePlugin implements Plugin<Object> {
             applyToSettings((Settings) target);
         } else if (target instanceof Project) {
             applyToProject((Project) target);
+        } else if (target instanceof Gradle) {
+            applyToGradle((Gradle) target);
         } else {
-            throw new GradleException("dev.tamkungz.nativecache can only be applied to settings or projects");
+            throw new GradleException("dev.tamkungz.nativecache can only be applied to settings, projects or from an init script");
         }
+    }
+
+    private void applyToGradle(Gradle gradle) {
+        NativeCacheExtension extension = new NativeCacheExtension();
+        gradle.beforeSettings(settings -> install(settings.getGradle(), extension, settings.getSettingsDir()));
+        gradle.settingsEvaluated(settings -> useAsBuildCache(settings, extension));
     }
 
     private void applyToSettings(Settings settings) {
