@@ -1,12 +1,16 @@
 package dev.tamkungz.nativecache;
 
 import java.io.File;
+import org.gradle.StartParameter;
 import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.internal.GradleInternal;
 import org.gradle.api.initialization.Settings;
 import org.gradle.api.invocation.Gradle;
 import org.gradle.api.provider.Provider;
+import org.gradle.api.provider.ProviderFactory;
+import org.gradle.caching.configuration.BuildCacheConfiguration;
 
 public class NativeCachePlugin implements Plugin<Object> {
     @Override
@@ -62,7 +66,10 @@ public class NativeCachePlugin implements Plugin<Object> {
         int maxSizeMb = extension.getMaxSizeMb();
         boolean offline = extension.isOffline() || Boolean.getBoolean("nativecache.offline");
         boolean refresh = gradle.getStartParameter().isRefreshDependencies();
-        Provider<NativeEngine> engine = gradle.getSharedServices().registerIfAbsent("nativeCacheEngine", NativeEngine.class, spec -> {
+        ProviderFactory providers = ((GradleInternal) gradle).getServices().get(ProviderFactory.class);
+        providers.of(NativeRuntimeSource.class, spec -> spec.getParameters().getCacheDir().set(cacheDir)).get();
+        String service = "nativeCacheEngine" + System.identityHashCode(NativeEngine.class);
+        Provider<NativeEngine> engine = gradle.getSharedServices().registerIfAbsent(service, NativeEngine.class, spec -> {
             spec.getParameters().getCacheDir().set(cacheDir);
             spec.getParameters().getConcurrency().set(concurrency);
             spec.getParameters().getMutableTtlHours().set(mutableTtlHours);
