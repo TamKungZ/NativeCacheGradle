@@ -336,11 +336,8 @@ impl Store {
         if let Some(parent) = object.parent() {
             fs::create_dir_all(parent).map_err(fail)?;
         }
-        if object.is_file() {
-            let _ = fs::remove_file(source);
-        } else {
-            fs::rename(source, &object).map_err(fail)?;
-        }
+        File::open(source).and_then(|file| file.sync_all()).map_err(fail)?;
+        Self::place(source, &object, &hash).map_err(fail)?;
         let entry = Entry { hash: Some(hash), meta: Meta::default(), fetched_at: now_secs() };
         self.write_entry(key, &entry)?;
         Ok(object)
@@ -424,7 +421,7 @@ impl Store {
     }
 
     fn get(&self, url: &str, expected: Option<&str>, entry: Option<&Entry>, opts: &Options, now: u64) -> Result<Fetched, FetchError> {
-        let conditional = entry.filter(|e| e.hash.as_ref().map_or(false, |h| self.object_path(h).is_file()));
+        let conditional = entry.filter(|e| e.hash.as_ref().map_or(false, |h| Self::intact(&self.object_path(h), h)));
         let outcome = self.retry(url, || self.download(url, expected, conditional, opts));
         match outcome {
             Ok(Downloaded::Fresh(fetched)) => {
@@ -575,6 +572,21 @@ impl Store {
         Ok(Downloaded::Fresh(Fetched { path: object, size, source: Source::Downloaded, meta }))
     }
 
+    fn place(source: &Path, object: &Path, hash: &str) -> std::io::Result<()> {
+        let Err(error) = fs::rename(source, object) else { return Ok(()) };
+        let _ = fs::remove_file(source);
+        if Self::intact(object, hash) {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+
+    fn intact(object: &Path, hash: &str) -> bool {
+        let mut hasher = Sha256::new();
+        File::open(object).and_then(|mut file| std::io::copy(&mut file, &mut hasher)).is_ok() && hex(&hasher.finalize()) == hash
+    }
+
     fn stream_to(path: &Path, mut reader: impl Read) -> std::io::Result<(String, u64)> {
         let mut file = File::create(path)?;
         let mut hasher = Sha256::new();
@@ -589,7 +601,7 @@ impl Store {
             file.write_all(&buffer[..n])?;
             size += n as u64;
         }
-        file.flush()?;
+        file.sync_all()?;
         Ok((hex(&hasher.finalize()), size))
     }
 
