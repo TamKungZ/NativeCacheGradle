@@ -22,3 +22,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 opt-level = 3
 lto = true
 strip = true
+
+[dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
