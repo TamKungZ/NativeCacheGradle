@@ -68,10 +68,19 @@ val bundleNative by tasks.registering(Copy::class) {
     into(bundledDir.map { it.dir("native/$platformOs-$platformArch") })
 }
 
-sourceSets.main {
-    resources.srcDir(bundledDir)
-}
+val prebuiltNatives = providers.gradleProperty("prebuiltNatives").orNull
 
-tasks.processResources {
-    dependsOn(bundleNative)
+if (prebuiltNatives == null) {
+    sourceSets.main {
+        resources.srcDir(bundledDir)
+    }
+    tasks.processResources {
+        dependsOn(bundleNative)
+    }
+} else {
+    tasks.processResources {
+        from(prebuiltNatives) {
+            into("native")
+        }
+    }
 }
