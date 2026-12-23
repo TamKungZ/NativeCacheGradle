@@ -35,8 +35,8 @@ final class NetworkSettings {
         String user = System.getProperty(scheme + ".proxyUser");
         if (user != null && !user.isEmpty()) {
             String password = System.getProperty(scheme + ".proxyPassword", "");
-            if (password.indexOf('@') >= 0 || user.indexOf(':') >= 0 || user.indexOf('@') >= 0) {
-                throw new GradleException("native-cache: a proxy user name with ':' or '@', or a proxy password with '@', is not supported");
+            if (user.indexOf(':') >= 0) {
+                throw new GradleException("native-cache: a proxy user name containing ':' is not supported");
             }
             out.append(user).append(':').append(password).append('@');
         }
