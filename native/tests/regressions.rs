@@ -138,3 +138,30 @@ fn a_file_put_under_a_key_is_found_again_and_shares_its_content() {
     assert_eq!(std::fs::read_to_string(store.lookup("build-cache:one").unwrap()).unwrap(), "output");
     assert_eq!(store.usage().objects, 1);
 }
+
+#[test]
+fn a_damaged_object_is_replaced_by_the_next_download() {
+    let base = serve(|_, _, _| ok("", "content"));
+    let store = Store::open(&temp_root("damaged"), 1).unwrap();
+    let url = format!("{base}/a.jar");
+    let first = store.fetch(&url, None, &Options::default()).unwrap();
+    std::fs::write(&first.path, "").unwrap();
+    let again = store.fetch(&url, None, &Options { revalidate: true, ..Options::default() }).unwrap();
+    assert_eq!(std::fs::read_to_string(again.path).unwrap(), "content");
+}
+
+#[test]
+fn a_404_is_asked_again_when_the_request_has_credentials() {
+    let base = serve(|_, _, n| {
+        if n == 0 { "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string() } else { ok("", "found") }
+    });
+    let store = Store::open(&temp_root("auth404"), 1).unwrap();
+    let url = format!("{base}/a.jar");
+    let with = |token: &str| Options {
+        missing_ttl: 3600,
+        auth: Some(("Authorization".to_string(), token.to_string())),
+        ..Options::default()
+    };
+    assert!(store.fetch(&url, None, &with("wrong")).unwrap_err().missing);
+    assert!(store.fetch(&url, None, &with("right")).is_ok());
+}
