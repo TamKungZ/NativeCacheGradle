@@ -184,6 +184,16 @@ final class NativeSession implements AutoCloseable {
         return outcomes;
     }
 
+    void put(String key, File source) {
+        if (library.nc_put(handle, key, source.getAbsolutePath()) != 0) {
+            throw new GradleException("native-cache: " + takeString(library.nc_last_error()));
+        }
+    }
+
+    String get(String key) {
+        return takeString(library.nc_get(handle, key));
+    }
+
     Stats stats() {
         String[] parts = split(takeString(library.nc_stats(handle)), 4);
         return new Stats(Long.parseLong(parts[0]), Long.parseLong(parts[1]), Long.parseLong(parts[2]), Long.parseLong(parts[3]));

@@ -18,5 +18,9 @@ public interface NativeCacheLibrary extends Library {
 
     Pointer nc_prune(Pointer handle, long maxAgeSeconds, long maxBytes);
 
+    int nc_put(Pointer handle, String key, String source);
+
+    Pointer nc_get(Pointer handle, String key);
+
     void nc_free_string(Pointer value);
 }
