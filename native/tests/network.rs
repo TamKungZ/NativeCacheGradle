@@ -39,3 +39,26 @@ fn temp_root(name: &str) -> PathBuf {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     std::env::temp_dir().join(format!("native-cache-net-{name}-{}-{nanos}", std::process::id()))
 }
+
+#[test]
+fn requests_go_through_the_proxy_with_its_credentials() {
+    let (address, requests) = proxy();
+    let network = Network::parse(&format!("http\tuser:pw@{address}\n")).unwrap();
+    let store = Store::open_with(&temp_root("auth"), 1, &network).unwrap();
+    let got = store.fetch("http://repo.invalid/a.jar", None, &Options::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(got.path).unwrap(), "proxied");
+    let head = requests.recv().unwrap();
+    assert!(head.contains("repo.invalid"), "{head}");
+    assert!(head.contains("dXNlcjpwdw=="), "proxy credentials are missing:\n{head}");
+}
+
+#[test]
+fn hosts_excluded_from_the_proxy_are_reached_directly() {
+    let (server, direct) = proxy();
+    let (address, proxied) = proxy();
+    let network = Network::parse(&format!("http\t{address}\nnonproxy\tlocalhost|127.*\n")).unwrap();
+    let store = Store::open_with(&temp_root("direct"), 1, &network).unwrap();
+    store.fetch(&format!("http://{server}/a.jar"), None, &Options::default()).unwrap();
+    assert!(direct.try_recv().is_ok());
+    assert!(proxied.try_recv().is_err());
+}
