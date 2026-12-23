@@ -12,7 +12,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.gradle.api.GradleException;
 
 final class NativeLoader {
@@ -21,8 +23,14 @@ final class NativeLoader {
     private NativeLoader() {
     }
 
+    private static final Map<String, NativeCacheLibrary> LOADED = new ConcurrentHashMap<>();
+
     static NativeCacheLibrary load(File cacheRoot) {
         String override = System.getProperty(OVERRIDE_PROPERTY);
+        return LOADED.computeIfAbsent(cacheRoot.getAbsolutePath() + '\n' + override, key -> open(cacheRoot, override));
+    }
+
+    private static NativeCacheLibrary open(File cacheRoot, String override) {
         String path = override != null ? override : extract(cacheRoot).getAbsolutePath();
         return Native.load(path, NativeCacheLibrary.class,
                 Collections.singletonMap(Library.OPTION_STRING_ENCODING, "UTF-8"));
