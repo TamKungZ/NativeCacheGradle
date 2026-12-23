@@ -326,6 +326,34 @@ impl Store {
             .map_err(|e| FetchError::failure(format!("{url}: HTTP 404, and recording that in the cache failed: {e}")))
     }
 
+    pub fn put(&self, key: &str, source: &Path) -> Result<PathBuf, String> {
+        let _slot = self.acquire(key);
+        let fail = |e: std::io::Error| format!("cannot store {}: {e}", source.display());
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut File::open(source).map_err(fail)?, &mut hasher).map_err(fail)?;
+        let hash = hex(&hasher.finalize());
+        let object = self.object_path(&hash);
+        if let Some(parent) = object.parent() {
+            fs::create_dir_all(parent).map_err(fail)?;
+        }
+        if object.is_file() {
+            let _ = fs::remove_file(source);
+        } else {
+            fs::rename(source, &object).map_err(fail)?;
+        }
+        let entry = Entry { hash: Some(hash), meta: Meta::default(), fetched_at: now_secs() };
+        self.write_entry(key, &entry)?;
+        Ok(object)
+    }
+
+    pub fn lookup(&self, key: &str) -> Option<PathBuf> {
+        let object = self.object_path(&self.read_entry(key)?.hash?);
+        object.is_file().then(|| {
+            self.touch(key);
+            object
+        })
+    }
+
     pub fn fetch(&self, url: &str, expected: Option<&str>, opts: &Options) -> Result<Fetched, FetchError> {
         let expected = expected.map(normalize_sha).transpose().map_err(FetchError::failure)?;
         let _slot = self.acquire(url);
