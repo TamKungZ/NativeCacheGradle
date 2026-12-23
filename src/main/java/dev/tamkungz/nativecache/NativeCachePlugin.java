@@ -61,6 +61,8 @@ public class NativeCachePlugin implements Plugin<Object> {
         buildCache.remote(NativeBuildCache.class, cache -> {
             cache.setPush(true);
             cache.setCacheDir(cacheDir);
+            cache.setRetentionDays(extension.getRetentionDays());
+            cache.setMaxSizeMb(extension.getMaxSizeMb());
         });
     }
 
