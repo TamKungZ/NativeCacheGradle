@@ -1,6 +1,8 @@
 pub mod gradle_cache;
+pub mod network;
 pub mod store;
 
+use network::Network;
 use std::any::Any;
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
@@ -83,12 +85,24 @@ fn parse_request(line: &str) -> Result<Request, String> {
 
 #[no_mangle]
 pub unsafe extern "C" fn nc_open(root: *const c_char, concurrency: u32) -> *mut Store {
+    nc_open_with(root, concurrency, std::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nc_open_with(root: *const c_char, concurrency: u32, network: *const c_char) -> *mut Store {
     match catch_unwind(AssertUnwindSafe(|| {
         let Some(root) = read_str(root) else {
             set_error("the cache directory is not valid UTF-8 text");
             return null_mut();
         };
-        match Store::open(Path::new(root), concurrency as usize) {
+        let network = match read_str(network).map(Network::parse).transpose() {
+            Ok(network) => network.unwrap_or_default(),
+            Err(message) => {
+                set_error(message);
+                return null_mut();
+            }
+        };
+        match Store::open_with(Path::new(root), concurrency as usize, &network) {
             Ok(store) => Box::into_raw(Box::new(store)),
             Err(e) => {
                 set_error(format!("cannot open the cache directory {root}: {e}"));
