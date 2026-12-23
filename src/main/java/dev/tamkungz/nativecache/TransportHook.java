@@ -14,16 +14,6 @@ final class TransportHook {
     private TransportHook() {
     }
 
-    static String proxySetting() {
-        for (String property : new String[] {"http.proxyHost", "https.proxyHost"}) {
-            String value = System.getProperty(property);
-            if (value != null && !value.isEmpty()) {
-                return property + "=" + value;
-            }
-        }
-        return null;
-    }
-
     static void install(Gradle gradle, NativeEngine engine) {
         String version = gradle.getGradleVersion();
         boolean active;

@@ -4,7 +4,7 @@ import com.sun.jna.Library;
 import com.sun.jna.Pointer;
 
 public interface NativeCacheLibrary extends Library {
-    Pointer nc_open(String root, int concurrency);
+    Pointer nc_open_with(String root, int concurrency, String network);
 
     Pointer nc_last_error();
 

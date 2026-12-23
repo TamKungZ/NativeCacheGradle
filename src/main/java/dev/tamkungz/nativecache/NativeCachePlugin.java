@@ -54,13 +54,7 @@ public class NativeCachePlugin implements Plugin<Object> {
         if (!extension.isEnabled() || Boolean.getBoolean("nativecache.disable")) {
             return;
         }
-        String proxy = TransportHook.proxySetting();
-        if (proxy != null) {
-            throw new GradleException("native-cache: an HTTP proxy is configured (" + proxy + ") and the native engine cannot use proxies. "
-                    + "There is no fallback to Gradle's own downloads. Remove the proxy settings or set nativeCache { enabled = false }.");
-        }
-        File configured = extension.getCacheDir();
-        String cacheDir = (configured.isAbsolute() ? configured : new File(baseDir, configured.getPath())).getAbsolutePath();
+        String cacheDir = resolve(extension, baseDir);
         int concurrency = extension.getConcurrency();
         int mutableTtlHours = extension.getMutableTtlHours();
         int missingTtlMinutes = extension.getMissingTtlMinutes();

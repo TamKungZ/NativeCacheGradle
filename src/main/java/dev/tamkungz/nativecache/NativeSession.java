@@ -145,7 +145,7 @@ final class NativeSession implements AutoCloseable {
 
     NativeSession(NativeCacheLibrary library, File root, int concurrency) {
         this.library = library;
-        this.handle = library.nc_open(root.getAbsolutePath(), concurrency);
+        this.handle = library.nc_open_with(root.getAbsolutePath(), concurrency, NetworkSettings.describe());
         if (handle == null) {
             String reason = takeString(library.nc_last_error());
             throw new GradleException("native-cache: " + (reason == null ? "could not open the cache at " + root : reason));
