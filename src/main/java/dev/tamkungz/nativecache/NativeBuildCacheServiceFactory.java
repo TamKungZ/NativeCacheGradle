@@ -25,18 +25,25 @@ public class NativeBuildCacheServiceFactory implements BuildCacheServiceFactory<
     public BuildCacheService createBuildCacheService(NativeBuildCache configuration, Describer describer) {
         File root = new File(configuration.getCacheDir());
         describer.type("native-cache").config("location", root.getAbsolutePath());
-        return new Service(new NativeSession(NativeLoader.load(root), root, 1), new File(root, "tmp"));
+        return new Service(new NativeSession(NativeLoader.load(root), root, 1), root,
+                configuration.getRetentionDays(), configuration.getMaxSizeMb());
     }
 
     private static final class Service implements BuildCacheService {
         private final NativeSession session;
+        private final File root;
         private final File tmp;
+        private final int retentionDays;
+        private final int maxSizeMb;
         private final AtomicInteger loaded = new AtomicInteger();
         private final AtomicInteger stored = new AtomicInteger();
 
-        Service(NativeSession session, File tmp) {
+        Service(NativeSession session, File root, int retentionDays, int maxSizeMb) {
             this.session = session;
-            this.tmp = tmp;
+            this.root = root;
+            this.tmp = new File(root, "tmp");
+            this.retentionDays = retentionDays;
+            this.maxSizeMb = maxSizeMb;
         }
 
         private static String name(BuildCacheKey key) {
@@ -83,6 +90,7 @@ public class NativeBuildCacheServiceFactory implements BuildCacheServiceFactory<
             if (loaded.get() + stored.get() > 0) {
                 LOGGER.lifecycle("native build cache: {} task outputs restored, {} stored", loaded.get(), stored.get());
             }
+            Pruning.ifDue(session, root, retentionDays, maxSizeMb);
             session.close();
         }
     }
