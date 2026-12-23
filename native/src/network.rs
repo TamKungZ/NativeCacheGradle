@@ -37,7 +37,7 @@ impl Network {
 }
 
 fn matches(pattern: &str, host: &str) -> bool {
-    let (pattern, host) = (pattern.trim().to_ascii_lowercase(), host.to_ascii_lowercase());
+    let (pattern, host) = (pattern.trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase(), host.to_ascii_lowercase());
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or("");
     let Some(mut rest) = host.strip_prefix(first) else { return false };

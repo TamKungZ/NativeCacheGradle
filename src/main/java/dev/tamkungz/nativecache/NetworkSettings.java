@@ -18,8 +18,8 @@ final class NetworkSettings {
         StringBuilder out = new StringBuilder();
         proxy(out, "http", "80");
         proxy(out, "https", "443");
-        String direct = System.getProperty("http.nonProxyHosts");
-        if (direct != null && !direct.isEmpty()) {
+        String direct = System.getProperty("http.nonProxyHosts", "localhost|127.*|[::1]|0.0.0.0|[::0]");
+        if (!direct.isEmpty()) {
             out.append("nonproxy\t").append(direct).append('\n');
         }
         trustedCertificates(out);
