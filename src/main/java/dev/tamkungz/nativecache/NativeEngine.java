@@ -55,20 +55,27 @@ public abstract class NativeEngine implements BuildService<NativeEngine.Params>,
     }
 
     NativeSession.Outcome fetch(NativeSession.Request request) {
+        synchronized (lock) {
+            if (closed) {
+                try (NativeSession late = open()) {
+                    return late.fetchMany(Collections.singletonList(request)).get(0);
+                }
+            }
+        }
         return session().fetchMany(Collections.singletonList(request)).get(0);
+    }
+
+    private NativeSession open() {
+        File root = new File(getParameters().getCacheDir().get());
+        return new NativeSession(NativeLoader.load(root), root, getParameters().getConcurrency().get());
     }
 
     private NativeSession session() {
         synchronized (lock) {
-            if (closed) {
-                throw new GradleException("native-cache: a request arrived after the build finished and the native engine was shut down");
-            }
             if (!initialised) {
                 initialised = true;
                 try {
-                    File root = new File(getParameters().getCacheDir().get());
-                    NativeCacheLibrary library = NativeLoader.load(root);
-                    session = new NativeSession(library, root, getParameters().getConcurrency().get());
+                    session = open();
                 } catch (GradleException e) {
                     startFailure = e;
                 } catch (RuntimeException | LinkageError e) {
