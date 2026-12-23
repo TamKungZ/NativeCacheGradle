@@ -191,6 +191,58 @@ class NativeFetchFunctionalTest {
         assertTrue(second.getOutput().contains("1 task outputs restored, 0 stored"), second.getOutput());
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void anInitScriptCoversBuildSrcToo(String name, File installation) throws Exception {
+        assumeFalse(name.startsWith("gradle-7."), "Gradle 7 does not run init scripts for buildSrc");
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            String repository = "repositories { maven { url = 'http://127.0.0.1:" + server.getAddress().getPort()
+                    + "/repo'\n allowInsecureProtocol = true } }\n";
+            write("settings.gradle", "rootProject.name = 'sample'\n");
+            write("buildSrc/build.gradle", "plugins { id 'java' }\n" + repository
+                    + "dependencies { implementation 'demo:lib:1.0' }\n");
+            write("build.gradle", "");
+            write("init.gradle", "initscript { dependencies { classpath files(" + pluginClasspath() + ") } }\n"
+                    + "apply plugin: dev.tamkungz.nativecache.NativeCachePlugin\n");
+
+            BuildResult result = GradleRunner.create()
+                    .withProjectDir(projectDir.toFile())
+                    .withGradleInstallation(installation)
+                    .withTestKitDir(daemonHome("init").toFile())
+                    .withArguments("help", "--init-script", "init.gradle", "--configuration-cache",
+                            "-Dnativecache.cacheDir=" + projectDir.resolve("nc"), "--stacktrace")
+                    .build();
+            assertTrue(result.getOutput().contains("2 downloaded"), result.getOutput());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("gradleVersions")
+    void buildSrcCanApplyThePluginItself(String name, File installation) throws Exception {
+        Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
+        HttpServer server = start(served);
+        try {
+            String plugin = "plugins { id 'dev.tamkungz.nativecache' }\nnativeCache { cacheDir = '"
+                    + projectDir.resolve("nc").toString().replace("\\", "/") + "' }\n";
+            write("settings.gradle", plugin + "rootProject.name = 'sample'\n");
+            write("buildSrc/settings.gradle", plugin);
+            write("buildSrc/build.gradle", "plugins { id 'java' }\nrepositories { maven { url = 'http://127.0.0.1:"
+                    + server.getAddress().getPort() + "/repo'\n allowInsecureProtocol = true } }\n"
+                    + "dependencies { implementation 'demo:lib:1.0' }\n");
+            write("build.gradle", "");
+
+            runner(installation, "nested").withArguments("help", "--stacktrace").build();
+            assertTrue(Files.isDirectory(projectDir.resolve("nc/objects")), "nothing went through the native cache");
+            assertTrue(objectCount(projectDir.resolve("nc/objects")) >= 2, "nothing was stored");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static long objectCount(Path objects) throws IOException {
         try (Stream<Path> files = Files.walk(objects)) {
             return files.filter(Files::isRegularFile).count();
