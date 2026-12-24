@@ -1,8 +1,15 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.engine;
 
 import java.io.File;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+
+import me.tamkungz.nativecache.internal.library.NativeLoader;
+import me.tamkungz.nativecache.internal.pruning.Pruning;
+import me.tamkungz.nativecache.internal.session.FetchOutcome;
+import me.tamkungz.nativecache.internal.session.FetchRequest;
+import me.tamkungz.nativecache.internal.session.NativeSession;
+import me.tamkungz.nativecache.internal.session.SessionStats;
 import org.gradle.api.GradleException;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.logging.Logging;
@@ -38,7 +45,7 @@ public abstract class NativeEngine implements BuildService<NativeEngine.Params>,
     private NativeSession session;
     private GradleException startFailure;
 
-    CachePolicy policy() {
+    public CachePolicy policy() {
         CachePolicy current = policy;
         if (current == null) {
             Params p = getParameters();
@@ -52,7 +59,7 @@ public abstract class NativeEngine implements BuildService<NativeEngine.Params>,
         return current;
     }
 
-    NativeSession.Outcome fetch(NativeSession.Request request) {
+    public FetchOutcome fetch(FetchRequest request) {
         synchronized (lock) {
             if (closed) {
                 try (NativeSession late = open()) {
@@ -94,7 +101,7 @@ public abstract class NativeEngine implements BuildService<NativeEngine.Params>,
             if (session == null) {
                 return;
             }
-            NativeSession.Stats stats = session.stats();
+            SessionStats stats = session.stats();
             if (stats.hits + stats.misses > 0) {
                 LOGGER.lifecycle("native cache: {} served locally ({} revalidated), {} downloaded ({} bytes)",
                         stats.hits, stats.revalidated, stats.misses, stats.bytes);

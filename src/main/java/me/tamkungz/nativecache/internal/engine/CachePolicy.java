@@ -1,26 +1,28 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.engine;
 
 import java.net.URI;
 import java.util.Locale;
 
-final class CachePolicy {
+import me.tamkungz.nativecache.internal.session.FetchRequest;
+
+public final class CachePolicy {
     private static final String[] IMMUTABLE_SUFFIXES = {
         ".jar", ".pom", ".module", ".aar", ".zip", ".war", ".klib", ".asc", ".md5", ".sha1", ".sha256", ".sha512"
     };
 
-    final long mutableTtlSeconds;
-    final long missingTtlSeconds;
-    final boolean offline;
-    final boolean refresh;
+    public final long mutableTtlSeconds;
+    public final long missingTtlSeconds;
+    public final boolean offline;
+    public final boolean refresh;
 
-    CachePolicy(long mutableTtlSeconds, long missingTtlSeconds, boolean offline, boolean refresh) {
+    public CachePolicy(long mutableTtlSeconds, long missingTtlSeconds, boolean offline, boolean refresh) {
         this.mutableTtlSeconds = mutableTtlSeconds;
         this.missingTtlSeconds = missingTtlSeconds;
         this.offline = offline;
         this.refresh = refresh;
     }
 
-    static boolean isImmutable(URI uri) {
+    public static boolean isImmutable(URI uri) {
         String path = uri.getPath();
         if (path == null || uri.getQuery() != null) {
             return false;
@@ -41,8 +43,8 @@ final class CachePolicy {
         return false;
     }
 
-    NativeSession.Request request(URI uri, boolean revalidate, boolean head, String[] auth) {
-        return new NativeSession.Request(
+    public FetchRequest request(URI uri, boolean revalidate, boolean head, String[] auth) {
+        return new FetchRequest(
                 uri.toString(),
                 null,
                 head,
