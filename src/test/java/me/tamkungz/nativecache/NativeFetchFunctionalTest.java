@@ -1,4 +1,4 @@
-package dev.tamkungz.nativecache;
+package me.tamkungz.nativecache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -178,7 +178,7 @@ class NativeFetchFunctionalTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("gradleVersions")
     void taskOutputsComeBackFromTheNativeStore(String name, File installation) throws Exception {
-        write("settings.gradle", "plugins { id 'dev.tamkungz.nativecache' }\nrootProject.name = 'sample'\n"
+        write("settings.gradle", "plugins { id 'me.tamkungz.nativecache' }\nrootProject.name = 'sample'\n"
                 + "nativeCache { cacheDir = 'nc' }\n");
         write("build.gradle", "plugins { id 'java' }\n");
         write("src/main/java/A.java", "public class A {}\n");
@@ -207,7 +207,7 @@ class NativeFetchFunctionalTest {
                     + "dependencies { implementation 'demo:lib:1.0' }\n");
             write("build.gradle", "");
             write("init.gradle", "initscript { dependencies { classpath files(" + pluginClasspath() + ") } }\n"
-                    + "apply plugin: dev.tamkungz.nativecache.NativeCachePlugin\n");
+                    + "apply plugin: me.tamkungz.nativecache.NativeCachePlugin\n");
 
             BuildResult result = GradleRunner.create()
                     .withProjectDir(projectDir.toFile())
@@ -228,7 +228,7 @@ class NativeFetchFunctionalTest {
         Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
         HttpServer server = start(served);
         try {
-            String plugin = "plugins { id 'dev.tamkungz.nativecache' }\nnativeCache { cacheDir = '"
+            String plugin = "plugins { id 'me.tamkungz.nativecache' }\nnativeCache { cacheDir = '"
                     + projectDir.resolve("nc").toString().replace("\\", "/") + "' }\n";
             write("settings.gradle", plugin + "rootProject.name = 'sample'\n");
             write("buildSrc/settings.gradle", plugin);
@@ -254,7 +254,7 @@ class NativeFetchFunctionalTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("gradleVersions")
     void aChosenLocalBuildCacheDirectoryIsLeftAlone(String name, File installation) throws Exception {
-        write("settings.gradle", "plugins { id 'dev.tamkungz.nativecache' }\nrootProject.name = 'sample'\n"
+        write("settings.gradle", "plugins { id 'me.tamkungz.nativecache' }\nrootProject.name = 'sample'\n"
                 + "nativeCache { cacheDir = 'nc' }\nbuildCache { local { directory = file('saved-by-ci') } }\n");
         write("build.gradle", "plugins { id 'java' }\n");
         write("src/main/java/A.java", "public class A {}\n");
@@ -325,9 +325,9 @@ class NativeFetchFunctionalTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("gradleVersions")
     void applyingInKotlinSettingsRegistersTheTasks(String name, File installation) throws Exception {
-        write("settings.gradle.kts", "plugins { id(\"dev.tamkungz.nativecache\") }\n"
+        write("settings.gradle.kts", "plugins { id(\"me.tamkungz.nativecache\") }\n"
                 + "rootProject.name = \"sample\"\n"
-                + "configure<dev.tamkungz.nativecache.NativeCacheExtension> { setCacheDir(\"relative-cache\") }\n");
+                + "configure<me.tamkungz.nativecache.NativeCacheExtension> { setCacheDir(\"relative-cache\") }\n");
 
         BuildResult result = runner(installation, "settings").withArguments("nativeCacheStatus", "nativeFetch", "--stacktrace").build();
         File expected = new File(projectDir.toFile().getCanonicalFile(), "relative-cache");
@@ -374,7 +374,7 @@ class NativeFetchFunctionalTest {
 
     private void writeFetchBuild(String artifact) throws IOException {
         write("settings.gradle", "rootProject.name = 'sample'\n");
-        write("build.gradle", "plugins { id 'dev.tamkungz.nativecache' }\n"
+        write("build.gradle", "plugins { id 'me.tamkungz.nativecache' }\n"
                 + "nativeCache {\n"
                 + "    cacheDir = file('cache')\n"
                 + "    concurrency = 2\n"
@@ -388,7 +388,7 @@ class NativeFetchFunctionalTest {
         write("settings.gradle", "rootProject.name = 'sample'\n");
         write("build.gradle", "plugins {\n"
                 + "    id 'java'\n"
-                + "    id 'dev.tamkungz.nativecache'\n"
+                + "    id 'me.tamkungz.nativecache'\n"
                 + "}\n"
                 + "nativeCache {\n"
                 + "    cacheDir = file('native-cache')\n"

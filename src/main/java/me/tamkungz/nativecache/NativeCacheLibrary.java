@@ -1,4 +1,4 @@
-package dev.tamkungz.nativecache;
+package me.tamkungz.nativecache;
 
 import com.sun.jna.Library;
 import com.sun.jna.Pointer;

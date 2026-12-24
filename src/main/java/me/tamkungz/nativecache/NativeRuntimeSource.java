@@ -1,4 +1,4 @@
-package dev.tamkungz.nativecache;
+package me.tamkungz.nativecache;
 
 import java.io.File;
 import org.gradle.api.GradleException;

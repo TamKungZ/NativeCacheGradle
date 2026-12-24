@@ -3,7 +3,7 @@ plugins {
     `maven-publish`
 }
 
-group = "dev.tamkungz"
+group = "me.tamkungz"
 version = "0.1.0"
 
 repositories {
@@ -25,8 +25,8 @@ tasks.withType<JavaCompile>().configureEach {
 gradlePlugin {
     plugins {
         create("nativeCache") {
-            id = "dev.tamkungz.nativecache"
-            implementationClass = "dev.tamkungz.nativecache.NativeCachePlugin"
+            id = "me.tamkungz.nativecache"
+            implementationClass = "me.tamkungz.nativecache.NativeCachePlugin"
         }
     }
 }

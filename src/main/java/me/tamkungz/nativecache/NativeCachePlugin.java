@@ -1,4 +1,4 @@
-package dev.tamkungz.nativecache;
+package me.tamkungz.nativecache;
 
 import java.io.File;
 import org.gradle.StartParameter;
@@ -22,7 +22,7 @@ public class NativeCachePlugin implements Plugin<Object> {
         } else if (target instanceof Gradle) {
             applyToGradle((Gradle) target);
         } else {
-            throw new GradleException("dev.tamkungz.nativecache can only be applied to settings, projects or from an init script");
+            throw new GradleException("me.tamkungz.nativecache can only be applied to settings, projects or from an init script");
         }
     }
 

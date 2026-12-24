@@ -1,4 +1,4 @@
-package dev.tamkungz.nativecache;
+package me.tamkungz.nativecache;
 
 import java.util.Set;
 import org.gradle.authentication.Authentication;

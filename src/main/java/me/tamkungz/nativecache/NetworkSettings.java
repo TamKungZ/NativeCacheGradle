@@ -1,4 +1,4 @@
-package dev.tamkungz.nativecache;
+package me.tamkungz.nativecache;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
