@@ -1,11 +1,12 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.repository.hook;
 
+import me.tamkungz.nativecache.internal.engine.NativeEngine;
 import org.gradle.api.GradleException;
 import org.gradle.api.internal.GradleInternal;
 import org.gradle.api.invocation.Gradle;
 import org.gradle.internal.service.ServiceRegistry;
 
-final class TransportHook {
+public final class TransportHook {
     private static final String[] FACTORY_CLASSES = {
         "org.gradle.api.internal.artifacts.repositories.transport.RepositoryTransportFactory",
         "org.gradle.internal.resource.transport.RepositoryTransportFactory"
@@ -14,7 +15,7 @@ final class TransportHook {
     private TransportHook() {
     }
 
-    static void install(Gradle gradle, NativeEngine engine) {
+    public static void install(Gradle gradle, NativeEngine engine) {
         String version = gradle.getGradleVersion();
         boolean active;
         try {

@@ -1,9 +1,12 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.repository.hook;
 
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Set;
+
+import me.tamkungz.nativecache.internal.engine.NativeEngine;
+import me.tamkungz.nativecache.internal.repository.connector.NativeResourceConnectorFactory;
 import org.gradle.internal.resource.connector.ResourceConnectorFactory;
 
 final class ConnectorInstaller {
