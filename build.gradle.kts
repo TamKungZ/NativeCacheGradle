@@ -5,6 +5,7 @@ plugins {
 
 group = "me.tamkungz"
 version = "0.1.0"
+description = "Gradle plugin with a native Rust cache for dependency downloads and build outputs"
 
 repositories {
     mavenCentral()
@@ -81,6 +82,83 @@ if (prebuiltNatives == null) {
     tasks.processResources {
         from(prebuiltNatives) {
             into("native")
+        }
+    }
+}
+
+val owner = "TamKungZ_"
+val ownerEmail = "dev@tamkungz.me"
+val licenseId = "Apache-2.0"
+val licenseName = "Apache License, Version 2.0"
+val licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+val repositoryUrl = "https://github.com/TamKungZ/NativeCacheGradle"
+
+publishing {
+    publications.withType<MavenPublication>().configureEach {
+        pom {
+            name.set(project.name)
+            description.set(project.description)
+            url.set(repositoryUrl)
+            inceptionYear.set("2026")
+            scm {
+                url.set(repositoryUrl)
+                connection.set("scm:git:$repositoryUrl.git")
+                developerConnection.set("scm:git:$repositoryUrl.git")
+            }
+            licenses {
+                license {
+                    name.set(licenseName)
+                    url.set(licenseUrl)
+                    distribution.set("repo")
+                }
+            }
+            developers {
+                developer {
+                    id.set(owner)
+                    name.set(owner)
+                    email.set(ownerEmail)
+                }
+            }
+        }
+    }
+}
+
+val nativePlatforms = prebuiltNatives
+    ?.let { directory -> file(directory).listFiles()?.filter { it.isDirectory }?.map { it.name }?.sorted() }
+    ?.joinToString(",")
+    ?: "$platformOs-$platformArch"
+
+val revision = if (file(".git").exists()) {
+    providers.exec {
+        commandLine("git", "rev-parse", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+} else {
+    ""
+}
+
+tasks.withType<Jar>().configureEach {
+    from(files("LICENSE", "NOTICE")) {
+        into("META-INF")
+    }
+    manifest {
+        attributes(
+            "Specification-Title" to project.name,
+            "Specification-Version" to project.version,
+            "Specification-Vendor" to owner,
+            "Implementation-Title" to project.name,
+            "Implementation-Version" to project.version,
+            "Implementation-Vendor" to owner,
+            "Implementation-URL" to repositoryUrl,
+            "Automatic-Module-Name" to "me.tamkungz.nativecache",
+            "Bundle-License" to "$licenseId;link=\"$licenseUrl\"",
+            "Developer" to "$owner <$ownerEmail>",
+            "Created-By" to "Gradle ${gradle.gradleVersion}",
+            "Build-Jdk-Spec" to System.getProperty("java.specification.version"),
+            "Native-Platforms" to nativePlatforms
+        )
+        if (revision.isNotEmpty()) {
+            attributes("Implementation-Build-Revision" to revision)
         }
     }
 }

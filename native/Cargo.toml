@@ -2,6 +2,10 @@
 name = "native-cache"
 version = "0.1.0"
 edition = "2021"
+authors = ["TamKungZ_ <dev@tamkungz.me>"]
+description = "Native content addressed cache engine for Gradle"
+license = "Apache-2.0"
+repository = "https://github.com/TamKungZ/NativeCacheGradle"
 
 [lib]
 name = "native_cache"
