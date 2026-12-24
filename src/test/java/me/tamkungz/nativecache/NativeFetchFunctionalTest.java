@@ -37,7 +37,8 @@ class NativeFetchFunctionalTest {
     private static final String MODULE = "/repo/demo/lib/1.0/lib-1.0.module";
     private static final Pattern STATS = Pattern.compile("native cache: (\\d+) served locally \\((\\d+) revalidated\\), (\\d+) downloaded");
 
-    @TempDir
+    // Windows cannot delete the native library while a TestKit daemon still has it loaded.
+    @TempDir(cleanup = CleanupMode.NEVER)
     Path projectDir;
 
     @TempDir(cleanup = CleanupMode.NEVER)
@@ -209,10 +210,7 @@ class NativeFetchFunctionalTest {
             write("init.gradle", "initscript { dependencies { classpath files(" + pluginClasspath() + ") } }\n"
                     + "apply plugin: me.tamkungz.nativecache.NativeCachePlugin\n");
 
-            BuildResult result = GradleRunner.create()
-                    .withProjectDir(projectDir.toFile())
-                    .withGradleInstallation(installation)
-                    .withTestKitDir(daemonHome("init").toFile())
+            BuildResult result = runner(installation, "init", false)
                     .withArguments("help", "--init-script", "init.gradle", "--configuration-cache",
                             "-Dnativecache.cacheDir=" + projectDir.resolve("nc"), "--stacktrace")
                     .build();
@@ -357,11 +355,17 @@ class NativeFetchFunctionalTest {
     }
 
     private GradleRunner runner(File installation, String gradleHome) throws IOException {
+        return runner(installation, gradleHome, true);
+    }
+
+    private GradleRunner runner(File installation, String gradleHome, boolean pluginClasspath) throws IOException {
         Path home = daemonHome(gradleHome);
         GradleRunner runner = GradleRunner.create()
                 .withProjectDir(projectDir.toFile())
-                .withTestKitDir(home.toFile())
-                .withPluginClasspath();
+                .withTestKitDir(home.toFile());
+        if (pluginClasspath) {
+            runner.withPluginClasspath();
+        }
         return installation == null ? runner : runner.withGradleInstallation(installation);
     }
 

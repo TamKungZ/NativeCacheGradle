@@ -336,7 +336,7 @@ impl Store {
         if let Some(parent) = object.parent() {
             fs::create_dir_all(parent).map_err(fail)?;
         }
-        File::open(source).and_then(|file| file.sync_all()).map_err(fail)?;
+        fs::OpenOptions::new().write(true).open(source).and_then(|file| file.sync_all()).map_err(fail)?;
         Self::place(source, &object, &hash).map_err(fail)?;
         let entry = Entry { hash: Some(hash), meta: Meta::default(), fetched_at: now_secs() };
         self.write_entry(key, &entry)?;

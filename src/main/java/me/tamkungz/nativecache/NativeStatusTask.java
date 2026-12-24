@@ -11,7 +11,9 @@ import org.gradle.api.DefaultTask;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.TaskAction;
+import org.gradle.work.DisableCachingByDefault;
 
+@DisableCachingByDefault(because = "Only reports the current size of the caches")
 public abstract class NativeStatusTask extends DefaultTask {
     @Internal
     public abstract DirectoryProperty getCacheDir();
