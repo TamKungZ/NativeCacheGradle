@@ -1,6 +1,7 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.library;
 
 import java.io.File;
+
 import org.gradle.api.GradleException;
 import org.gradle.api.provider.Property;
 import org.gradle.api.provider.ValueSource;
