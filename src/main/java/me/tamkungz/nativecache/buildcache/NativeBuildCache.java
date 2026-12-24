@@ -1,4 +1,4 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.buildcache;
 
 import org.gradle.caching.configuration.AbstractBuildCache;
 
