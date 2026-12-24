@@ -1,16 +1,19 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.repository.connector;
 
 import java.util.Set;
+
+import me.tamkungz.nativecache.internal.engine.NativeEngine;
+import me.tamkungz.nativecache.internal.repository.auth.AuthHeaders;
 import org.gradle.authentication.Authentication;
 import org.gradle.internal.resource.connector.ResourceConnectorFactory;
 import org.gradle.internal.resource.connector.ResourceConnectorSpecification;
 import org.gradle.internal.resource.transfer.ExternalResourceConnector;
 
-final class NativeResourceConnectorFactory implements ResourceConnectorFactory {
+public final class NativeResourceConnectorFactory implements ResourceConnectorFactory {
     private final ResourceConnectorFactory delegate;
     private final NativeEngine engine;
 
-    NativeResourceConnectorFactory(ResourceConnectorFactory delegate, NativeEngine engine) {
+    public NativeResourceConnectorFactory(ResourceConnectorFactory delegate, NativeEngine engine) {
         this.delegate = delegate;
         this.engine = engine;
     }

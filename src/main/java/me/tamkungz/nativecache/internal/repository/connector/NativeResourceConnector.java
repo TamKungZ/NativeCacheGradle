@@ -1,4 +1,4 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.repository.connector;
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -6,6 +6,9 @@ import java.io.InputStream;
 import java.net.URI;
 import java.util.List;
 import java.util.Locale;
+
+import me.tamkungz.nativecache.internal.engine.NativeEngine;
+import me.tamkungz.nativecache.internal.session.FetchOutcome;
 import org.gradle.api.resources.ResourceException;
 import org.gradle.internal.resource.ExternalResource;
 import org.gradle.internal.resource.ExternalResourceName;
@@ -47,7 +50,7 @@ final class NativeResourceConnector implements ExternalResourceConnector {
         return uri;
     }
 
-    private static InputStream open(URI uri, NativeSession.Outcome outcome) {
+    private static InputStream open(URI uri, FetchOutcome outcome) {
         try {
             return new FileInputStream(outcome.path);
         } catch (IOException e) {
@@ -59,11 +62,11 @@ final class NativeResourceConnector implements ExternalResourceConnector {
     public <T> T withContent(ExternalResourceName location, boolean revalidate,
             ExternalResource.ContentAndMetadataAction<T> action) throws ResourceException {
         URI uri = requireHttp(location.getUri());
-        NativeSession.Outcome outcome = engine.fetch(engine.policy().request(uri, revalidate, false, auth));
-        if (outcome.kind == NativeSession.Kind.FAILED) {
+        FetchOutcome outcome = engine.fetch(engine.policy().request(uri, revalidate, false, auth));
+        if (outcome.kind == FetchOutcome.Kind.FAILED) {
             throw failure(uri, outcome.message);
         }
-        if (outcome.kind == NativeSession.Kind.MISSING) {
+        if (outcome.kind == FetchOutcome.Kind.MISSING) {
             return null;
         }
         InputStream stream = open(uri, outcome);
@@ -77,11 +80,11 @@ final class NativeResourceConnector implements ExternalResourceConnector {
     @Override
     public ExternalResourceMetaData getMetaData(ExternalResourceName location, boolean revalidate) throws ResourceException {
         URI uri = requireHttp(location.getUri());
-        NativeSession.Outcome outcome = engine.fetch(engine.policy().request(uri, revalidate, true, auth));
-        if (outcome.kind == NativeSession.Kind.FAILED) {
+        FetchOutcome outcome = engine.fetch(engine.policy().request(uri, revalidate, true, auth));
+        if (outcome.kind == FetchOutcome.Kind.FAILED) {
             throw failure(uri, outcome.message);
         }
-        if (outcome.kind == NativeSession.Kind.MISSING) {
+        if (outcome.kind == FetchOutcome.Kind.MISSING) {
             return null;
         }
         return new NativeMetaData(uri, outcome);
@@ -90,11 +93,11 @@ final class NativeResourceConnector implements ExternalResourceConnector {
     @Override
     public List<String> list(ExternalResourceName parent) throws ResourceException {
         URI uri = requireHttp(parent.getUri());
-        NativeSession.Outcome outcome = engine.fetch(engine.policy().request(uri, true, false, auth));
-        if (outcome.kind == NativeSession.Kind.FAILED) {
+        FetchOutcome outcome = engine.fetch(engine.policy().request(uri, true, false, auth));
+        if (outcome.kind == FetchOutcome.Kind.FAILED) {
             throw failure(uri, outcome.message);
         }
-        if (outcome.kind == NativeSession.Kind.MISSING) {
+        if (outcome.kind == FetchOutcome.Kind.MISSING) {
             return null;
         }
         InputStream stream = open(uri, outcome);

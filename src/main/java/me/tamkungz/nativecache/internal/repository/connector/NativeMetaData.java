@@ -1,18 +1,20 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.repository.connector;
 
 import java.net.URI;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Date;
+
+import me.tamkungz.nativecache.internal.session.FetchOutcome;
 import org.gradle.internal.hash.HashCode;
 import org.gradle.internal.resource.metadata.ExternalResourceMetaData;
 
 final class NativeMetaData implements ExternalResourceMetaData {
     private final URI location;
-    private final NativeSession.Outcome outcome;
+    private final FetchOutcome outcome;
 
-    NativeMetaData(URI location, NativeSession.Outcome outcome) {
+    NativeMetaData(URI location, FetchOutcome outcome) {
         this.location = location;
         this.outcome = outcome;
     }
