@@ -1,8 +1,9 @@
-package me.tamkungz.nativecache;
+package me.tamkungz.nativecache.internal.repository.auth;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collection;
+
 import org.gradle.api.GradleException;
 import org.gradle.api.credentials.Credentials;
 import org.gradle.api.credentials.HttpHeaderCredentials;
@@ -12,13 +13,13 @@ import org.gradle.authentication.http.BasicAuthentication;
 import org.gradle.authentication.http.HttpHeaderAuthentication;
 import org.gradle.internal.resource.connector.ResourceConnectorSpecification;
 
-final class AuthHeaders {
+public final class AuthHeaders {
     private static final String ESCAPE_HATCH = " Set nativeCache { enabled = false } to leave this build to Gradle's own downloads.";
 
     private AuthHeaders() {
     }
 
-    static String[] from(ResourceConnectorSpecification spec) {
+    public static String[] from(ResourceConnectorSpecification spec) {
         Collection<Authentication> authentications = spec.getAuthentications();
         if (authentications.isEmpty()) {
             return null;
