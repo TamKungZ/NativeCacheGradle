@@ -3,6 +3,7 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -16,6 +17,7 @@ jobs:
           - { runner: ubuntu-22.04, platform: linux-x86_64 }
           - { runner: ubuntu-22.04-arm, platform: linux-aarch64 }
           - { runner: windows-latest, platform: windows-x86_64 }
+          - { runner: windows-11-arm, platform: windows-aarch64, jdk: microsoft, gradles: "8.14.8 9.9.3 9.9.4" }
           - { runner: macos-latest, platform: macos-aarch64 }
           - { runner: macos-15-intel, platform: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
@@ -26,37 +28,86 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: ${{ matrix.jdk || 'temurin' }}
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.8
       - run: cargo test --manifest-path native/Cargo.toml
-      - name: Fetch the Gradle versions under test
+      - name: Test the plugin
+        env:
+          GRADLES: ${{ matrix.gradles || '7.6.6 8.14.8 9.9.3 9.9.4' }}
         run: |
           mkdir -p "$RUNNER_TEMP/gradle"
-          cd "$RUNNER_TEMP/gradle"
-          for version in 7.6.6 8.14.8 9.9.3; do
-            curl -sSfLO "https://services.gradle.org/distributions/gradle-$version-bin.zip"
-            unzip -q "gradle-$version-bin.zip"
-          done
-      - name: Test the plugin
-        run: |
           root="$RUNNER_TEMP/gradle"
           separator=':'
           if [ "$RUNNER_OS" = Windows ]; then
             root="$(cygpath -m "$root")"
             separator=';'
           fi
-          gradle test "-PgradleInstallations=$root/gradle-7.6.6$separator$root/gradle-8.14.8$separator$root/gradle-9.9.3"
+          installations=""
+          for version in $GRADLES; do
+            curl -sSfL --retry 3 -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$version-bin.zip"
+            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP/gradle"
+            installations="$installations${installations:+$separator}$root/gradle-$version"
+          done
+          gradle test "-PgradleInstallations=$installations"
+      - name: Collect the Windows or macOS binaries
+        if: runner.os != 'Linux'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cargo build --release --manifest-path native/Cargo.toml
+          release=native/target/release
+          mkdir -p "dist/lib/$PLATFORM" dist/cli
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$release/native_cache.dll" "dist/lib/$PLATFORM/"
+            tar -czf "dist/cli/native-cache-cli-$PLATFORM.tar.gz" -C "$release" native-cache.exe
+          else
+            cp "$release/libnative_cache.dylib" "dist/lib/$PLATFORM/"
+            tar -czf "dist/cli/native-cache-cli-$PLATFORM.tar.gz" -C "$release" native-cache
+          fi
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux'
+        with:
+          name: natives-${{ matrix.platform }}
+          path: dist
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { platform: linux-x86_64, target: x86_64-unknown-linux-gnu, glibc: ".2.17" }
+          - { platform: linux-aarch64, target: aarch64-unknown-linux-gnu, glibc: ".2.17" }
+          - { platform: linux-musl-x86_64, target: x86_64-unknown-linux-musl, rustflags: "-C target-feature=-crt-static" }
+          - { platform: linux-musl-aarch64, target: aarch64-unknown-linux-musl, rustflags: "-C target-feature=-crt-static" }
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install zig
+        run: pip install ziglang==0.17.1 cargo-zigbuild==0.25.1
+      - name: Build
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+          GLIBC: ${{ matrix.glibc }}
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: |
+          rustup target add "$TARGET"
+          cd native
+          cargo zigbuild --release --target "$TARGET$GLIBC"
+          mkdir -p "../dist/lib/$PLATFORM" ../dist/cli
+          cp "target/$TARGET/release/libnative_cache.so" "../dist/lib/$PLATFORM/"
+          tar -czf "../dist/cli/native-cache-cli-$PLATFORM.tar.gz" -C "target/$TARGET/release" native-cache
       - uses: actions/upload-artifact@v4
         with:
-          name: native-${{ matrix.platform }}
-          path: native/target/release/*native_cache.*
+          name: natives-${{ matrix.platform }}
+          path: dist
           if-no-files-found: error
 
   package:
-    needs: test
+    needs: [test, linux]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -69,17 +120,45 @@ jobs:
           gradle-version: 8.14.8
       - uses: actions/download-artifact@v4
         with:
-          path: natives
-          pattern: native-*
-      - name: Build one jar for every platform
+          path: dist
+          pattern: natives-*
+          merge-multiple: true
+      - name: Check that no platform is missing
         run: |
-          for directory in natives/native-*; do
-            platform="${directory#natives/native-}"
-            mkdir -p "libraries/$platform"
-            find "$directory" -type f \( -name '*.so' -o -name '*.dylib' -o -name '*.dll' \) -exec cp {} "libraries/$platform/" \;
+          for platform in linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64 \
+              windows-x86_64 windows-aarch64 macos-x86_64 macos-aarch64; do
+            test -n "$(ls "dist/lib/$platform" 2>/dev/null)" || { echo "no library for $platform"; exit 1; }
+            test -f "dist/cli/native-cache-cli-$platform.tar.gz" || { echo "no tool for $platform"; exit 1; }
           done
-          gradle jar "-PprebuiltNatives=$PWD/libraries"
+      - name: Build and test the jar
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-8.14.8-bin.zip
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          gradle build "-PprebuiltNatives=$PWD/dist/lib" "-PgradleInstallations=$RUNNER_TEMP/gradle-8.14.8"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-jar
           path: build/libs/*.jar
+          if-no-files-found: error
+
+  alpine:
+    needs: package
+    runs-on: ubuntu-22.04
+    container: eclipse-temurin:17-jdk-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+      - name: Test on musl
+        run: |
+          wget -q -O /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.8-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          /tmp/gradle-8.14.8/bin/gradle test --no-daemon "-PprebuiltNatives=$PWD/dist/lib" \
+            -PgradleInstallations=/tmp/gradle-8.14.8
