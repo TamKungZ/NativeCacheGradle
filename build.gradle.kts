@@ -1,6 +1,7 @@
+import org.gradle.plugin.compatibility.compatibility
+
 plugins {
-    `java-gradle-plugin`
-    `maven-publish`
+    id("com.gradle.plugin-publish") version "2.2.1"
 }
 
 group = "me.tamkungz"
@@ -24,10 +25,20 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 gradlePlugin {
+    website.set("https://github.com/TamKungZ/NativeCacheGradle")
+    vcsUrl.set("https://github.com/TamKungZ/NativeCacheGradle.git")
     plugins {
         create("nativeCache") {
             id = "me.tamkungz.nativecache"
             implementationClass = "me.tamkungz.nativecache.NativeCachePlugin"
+            displayName = "native-cache"
+            description = "Serves Gradle dependency downloads and task outputs from a native content-addressed cache"
+            tags.set(listOf("cache", "build-cache", "dependencies", "performance", "native"))
+            compatibility {
+                features {
+                    configurationCache = true
+                }
+            }
         }
     }
 }
@@ -40,11 +51,19 @@ tasks.test {
 val osName = System.getProperty("os.name").lowercase()
 val osArch = System.getProperty("os.arch").lowercase()
 val platformOs = when {
-    "win" in osName -> "windows"
     "mac" in osName || "darwin" in osName -> "macos"
+    "win" in osName -> "windows"
     else -> "linux"
 }
-val platformArch = if (osArch == "aarch64" || osArch == "arm64") "aarch64" else "x86_64"
+val platformArch = when (osArch) {
+    "amd64", "x86_64" -> "x86_64"
+    "aarch64", "arm64" -> "aarch64"
+    else -> osArch
+}
+val musl = platformOs == "linux" && file("/proc/self/maps").let { maps ->
+    maps.canRead() && maps.readText().let { "ld-musl" in it || "libc.musl" in it }
+}
+val platform = (if (musl) "linux-musl" else platformOs) + "-" + platformArch
 val libraryFile = when (platformOs) {
     "windows" -> "native_cache.dll"
     "macos" -> "libnative_cache.dylib"
@@ -52,34 +71,27 @@ val libraryFile = when (platformOs) {
 }
 
 val nativeDir = layout.projectDirectory.dir("native")
-val bundledDir = layout.buildDirectory.dir("generated/native")
 
 val buildNative by tasks.registering(Exec::class) {
     workingDir = nativeDir.asFile
     commandLine("cargo", "build", "--release")
+    if (musl) {
+        environment("RUSTFLAGS", "-C target-feature=-crt-static")
+    }
     inputs.dir(nativeDir.dir("src"))
     inputs.file(nativeDir.file("Cargo.toml"))
     inputs.file(nativeDir.file("Cargo.lock"))
     outputs.file(nativeDir.file("target/release/$libraryFile"))
 }
 
-val bundleNative by tasks.registering(Copy::class) {
-    dependsOn(buildNative)
-    from(nativeDir.file("target/release/$libraryFile"))
-    into(bundledDir.map { it.dir("native/$platformOs-$platformArch") })
-}
-
 val prebuiltNatives = providers.gradleProperty("prebuiltNatives").orNull
 
-if (prebuiltNatives == null) {
-    sourceSets.main {
-        resources.srcDir(bundledDir)
-    }
-    tasks.processResources {
-        dependsOn(bundleNative)
-    }
-} else {
-    tasks.processResources {
+tasks.processResources {
+    if (prebuiltNatives == null) {
+        from(buildNative) {
+            into("native/$platform")
+        }
+    } else {
         from(prebuiltNatives) {
             into("native")
         }
@@ -126,7 +138,7 @@ publishing {
 val nativePlatforms = prebuiltNatives
     ?.let { directory -> file(directory).listFiles()?.filter { it.isDirectory }?.map { it.name }?.sorted() }
     ?.joinToString(",")
-    ?: "$platformOs-$platformArch"
+    ?: platform
 
 val revision = if (file(".git").exists()) {
     providers.exec {
