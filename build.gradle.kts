@@ -99,6 +99,7 @@ tasks.processResources {
 }
 
 val owner = "TamKungZ_"
+val devID = "tamkungz"
 val ownerEmail = "dev@tamkungz.me"
 val licenseId = "Apache-2.0"
 val licenseName = "Apache License, Version 2.0"
@@ -126,7 +127,7 @@ publishing {
             }
             developers {
                 developer {
-                    id.set(owner)
+                    id.set(devID)
                     name.set(owner)
                     email.set(ownerEmail)
                 }
