@@ -1,2 +1,14 @@
 native-cache
 Copyright 2026 TamKungZ_
+
+Author: TamKungZ_ <dev@tamkungz.me>
+Source: https://github.com/TamKungZ/NativeCacheGradle
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+This software is experimental. It is distributed "AS IS", without warranties
+or conditions of any kind, either express or implied.
+
+Use it at your own risk. To the extent permitted by applicable law, the author
+and contributors are not liable for any damage, data loss, broken build or other
+problem arising from the use of, or inability to use, this software.
